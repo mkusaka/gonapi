@@ -1,8 +1,9 @@
 package codegen
 
 import (
-	"github.com/mkusaka/gonapi/internal/compiler"
 	"strings"
+
+	"github.com/mkusaka/gonapi/internal/compiler"
 )
 
 var bounds = map[string]string{
@@ -10,11 +11,25 @@ var bounds = map[string]string{
 	"int8": "INT8_MIN,INT8_MAX", "uint8": "0,UINT8_MAX", "int16": "INT16_MIN,INT16_MAX", "uint16": "0,UINT16_MAX", "int32": "INT32_MIN,INT32_MAX", "uint32": "0,UINT32_MAX",
 }
 
-func element(t compiler.Type) string {
+func viewType(t compiler.Type) (element, v8 string, width int) {
 	if t.Kind == "bytes" || t.Name == "BufferView" {
-		return "uint8"
+		return "uint8", "uint8", 1
 	}
-	return strings.TrimPrefix(strings.ToLower(strings.TrimSuffix(t.Name, "Array")), "big")
+	v8 = strings.ToLower(strings.TrimSuffix(t.Name, "Array"))
+	element = strings.TrimPrefix(v8, "big")
+	switch {
+	case strings.HasSuffix(element, "8"):
+		width = 1
+	case strings.HasSuffix(element, "16"):
+		width = 2
+	case strings.HasSuffix(element, "32"):
+		width = 4
+	case strings.HasSuffix(element, "64"):
+		width = 8
+	default:
+		panic("unrecognized typed array")
+	}
+	return
 }
 
 func (g *generator) codec(t compiler.Type) int {
@@ -73,15 +88,10 @@ func (g *generator) codec(t compiler.Type) int {
 		g.C("for(size_t i=0;i<n;i++){napi_value key,val; CHECK(napi_get_element(e,keys,i,&key)); REQUIRE(text_in(e,key,f,&p[2*i]));CHECK(napi_get_property(e,v,key,&val));REQUIRE(in%d(e,val,f,&p[2*i+1],borrow));}", elem)
 		g.Go("x:=make(%s,int(s.len));p:=unsafe.Slice((*C.slot)(s.ptr),2*int(s.len));for i:=range int(s.len){x[readString(&p[2*i])]=decode%d(&p[2*i+1],borrow)};return x", typ, elem)
 	case "typed", "bytes":
-		el := element(t)
-		v8 := strings.ToLower(strings.TrimSuffix(t.Name, "Array"))
-		if t.Kind == "bytes" || t.Name == "BufferView" {
-			v8 = "uint8"
-		}
+		el, v8, width := viewType(t)
 		if t.Kind == "typed" {
 			g.typed = true
 		}
-		width := map[string]int{"int8": 1, "uint8": 1, "int16": 2, "uint16": 2, "int32": 4, "uint32": 4, "float32": 4, "int64": 8, "uint64": 8, "float64": 8}[el]
 		g.C("REQUIRE(view_in(e,v,f,s,napi_%s_array,%d,borrow));", v8, width)
 		g.Go("x:=unsafe.Slice((*%s)(s.ptr),s.len);if borrow{return x};dst:=make(%s,len(x));copy(dst,x);return dst", el, typ)
 	case "string":
@@ -135,12 +145,7 @@ func (g *generator) codec(t compiler.Type) int {
 		if t.Kind == "bytes" {
 			g.C("CHECK(napi_create_buffer_copy(e,s->len,s->ptr,NULL,v));")
 		} else {
-			el := element(t)
-			v8 := strings.ToLower(strings.TrimSuffix(t.Name, "Array"))
-			if v8 == "bufferview" {
-				v8 = "uint8"
-			}
-			width := map[string]int{"int8": 1, "uint8": 1, "int16": 2, "uint16": 2, "int32": 4, "uint32": 4, "float32": 4, "int64": 8, "uint64": 8, "float64": 8}[el]
+			_, v8, width := viewType(t)
 			g.C("return view_out(e,s,v,napi_%s_array,%d);", v8, width)
 		}
 	case "string":

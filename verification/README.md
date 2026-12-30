@@ -60,8 +60,8 @@ node --expose-gc verification/stress.cjs --full
 ```
 
 After warmup, the full profile runs at least ten rounds of one million
-synchronous calls, 100,000 promises in batches of up to 64 and ten worker
-terminations with pending waits. Each round checks cancellation, a class
+synchronous calls, 100,000 promises in batches of up to 64 and 100 worker
+terminations in groups of four with pending waits. Each round checks cancellation, a class
 instance, buffer copying and subsequent async progress. A watchdog fails
 stalled rounds. Each JSON line includes cumulative workload counts and
 post-GC process memory in bytes. The worker must signal that it queued its

@@ -49,7 +49,9 @@ async function exercise(syncCount, promiseCount, workerCount) {
   const rejected = assert.rejects(addon.wait(1000, { signal: controller.signal }))
   controller.abort()
   await rejected
-  for (let i = 0; i < workerCount; i++) await terminatePending()
+  for (let i = 0; i < workerCount; i += 4) {
+    await Promise.all(Array.from({ length: Math.min(4, workerCount - i) }, terminatePending))
+  }
   assert.equal(await addon.doubleAsync(21), 42)
 }
 
@@ -60,7 +62,7 @@ async function run() {
   const maxGrowth = Number(process.env.MAX_RSS_GROWTH_MIB ?? 256)
   assert(Number.isSafeInteger(seconds) && seconds >= 0)
   assert(Number.isSafeInteger(maxGrowth) && maxGrowth > 0)
-  const sizes = full ? [1000000, 100000, 10] : [10000, 1000, 1]
+  const sizes = full ? [1000000, 100000, 100] : [10000, 1000, 1]
   const started = performance.now()
   const warmupTimer = setTimeout(() => process.exit(1), 120000)
   await exercise(10000, 1000, 2)

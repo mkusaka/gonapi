@@ -6,6 +6,18 @@ const impls = [require('../dist')]
 if (process.argv[2]) impls.push(require(path.resolve(process.argv[2])))
 const user = {id: 7, age: 31, score: 9.5, active: true, name: 'Alice'}
 const data = Buffer.alloc(65536, 90)
+for (const m of impls) {
+  assert.deepEqual(m.makeUser(7), user)
+  assert.equal(m.read(user), 53.5)
+  for (const key of ['copyBytes', 'copyView']) {
+    const output = m[key](data)
+    assert.deepEqual(output, data)
+    output[0] = 1
+    assert.equal(data[0], 90)
+  }
+  const str = '界'.repeat(8192)
+  assert.equal(m.echo(str), str)
+}
 const cases = [
   ['noop', 30000, m => () => { m.noop(); return 1 }],
   ['add', 15000, m => () => m.add(17, 25)],
@@ -13,7 +25,7 @@ const cases = [
     const text='x'.repeat(n)
     return () => m.echo(text).length
   }]),
-  ['copyBytes', 128, m => () => m.copyBytes(data)[5]],
+  ...['copyBytes', 'copyView'].map(key => [key, 128, m => () => m[key](data)[5]]),
   ['read', 2500, m => () => m.read(user)],
   ['makeUser', 2500, m => () => m.makeUser(7).score],
 ]

@@ -1,0 +1,130 @@
+// A single notification can drain many completions. Every pointer in the
+// linked queue belongs to a C job. No worker calls JavaScript directly.
+type dispatcher struct {
+	mu         sync.Mutex
+	closed     bool
+	head, tail *C.frame
+	jobs       map[C.uintptr_t]*work
+}
+type work struct {
+	context.Context
+	cancel context.CancelFunc
+	d      *dispatcher
+}
+
+var next atomic.Uint64
+var live sync.Map
+
+const maxPending = 4096
+
+//export goOpen
+func goOpen() C.uintptr_t {
+	return C.uintptr_t(cgo.NewHandle(&dispatcher{jobs: make(map[C.uintptr_t]*work)}))
+}
+
+//export goStart
+func goStart(f *C.frame) C.uintptr_t {
+	d := cgo.Handle(f.state).Value().(*dispatcher)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed || len(d.jobs) >= maxPending {
+		return 0
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &work{ctx, cancel, d}
+	token := C.uintptr_t(next.Add(1))
+	d.jobs[token] = w
+	live.Store(token, w)
+	return token
+}
+
+//export goCancel
+func goCancel(token C.uintptr_t) {
+	if val, ok := live.Load(token); ok {
+		val.(*work).cancel()
+	}
+}
+
+//export goForget
+func goForget(token C.uintptr_t) {
+	if val, ok := live.LoadAndDelete(token); ok {
+		w := val.(*work)
+		w.cancel()
+		w.d.mu.Lock()
+		delete(w.d.jobs, token)
+		w.d.mu.Unlock()
+	}
+}
+
+//export goClose
+func goClose(id C.uintptr_t) {
+	h := cgo.Handle(id)
+	d := h.Value().(*dispatcher)
+	h.Delete()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.closed = true
+	for token, w := range d.jobs {
+		live.Delete(token)
+		w.cancel()
+	}
+	clear(d.jobs)
+	for f := d.head; f != nil; {
+		next := f.next
+		C.drop_frame(f)
+		f = next
+	}
+	d.head = nil
+	d.tail = nil
+}
+
+//export goTake
+func goTake(id C.uintptr_t) *C.frame {
+	d := cgo.Handle(id).Value().(*dispatcher)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	first := d.head
+	for f := first; f != nil; f = f.next {
+		delete(d.jobs, f.token)
+	}
+	d.head = nil
+	d.tail = nil
+	return first
+}
+
+func launch(f *C.frame, fn func(context.Context)) {
+	val, _ := live.Load(f.token)
+	w := val.(*work)
+	go func() {
+		func() {
+			defer recoverCall(f)
+			if w.Err() == nil {
+				fn(w.Context)
+			}
+			if err := w.Err(); err != nil {
+				fail(f, err.Error())
+			}
+		}()
+		live.Delete(f.token)
+		w.cancel()
+		d := w.d
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.closed {
+			C.drop_frame(f)
+			return
+		}
+		if d.head == nil {
+			if C.wake_owner(f.owner) != 0 {
+				delete(d.jobs, f.token)
+				C.drop_frame(f)
+				return
+			}
+			d.head = f
+		} else {
+			d.tail.next = f
+		}
+		d.tail = f
+	}()
+}
+

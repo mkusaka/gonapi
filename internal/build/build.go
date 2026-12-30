@@ -24,15 +24,24 @@ type Options struct {
 	Meta                          pack.Meta
 }
 
-func (o Options) Load(ctx context.Context, t toolchain.Target) (*compiler.Package, []string, error) {
+// Env keeps Go tests, type discovery, and native compilation on the same target.
+func (o Options) Env(ctx context.Context, t toolchain.Target) ([]string, error) {
 	env, err := t.Env(ctx, o.Compiler, o.Offline)
+	if err != nil {
+		return nil, err
+	}
+	if o.Offline {
+		env = append(env, "GOPROXY=off", "GONOPROXY=none", "GOTOOLCHAIN=local")
+	}
+	return env, nil
+}
+
+func (o Options) Load(ctx context.Context, t toolchain.Target) (*compiler.Package, []string, error) {
+	env, err := o.Env(ctx, t)
 	if err != nil {
 		return nil, nil, err
 	}
-	if o.Offline {
-		env = append(env, "GOPROXY=off", "GOTOOLCHAIN=local")
-	}
-	p, err := compiler.LoadWith(o.Source, compiler.Options{ImportPath: o.Import, Include: o.Include, Tags: o.Tags, Env: env})
+	p, err := compiler.LoadWithContext(ctx, o.Source, compiler.Options{ImportPath: o.Import, Include: o.Include, Tags: o.Tags, Env: env})
 	return p, env, err
 }
 
@@ -127,7 +136,7 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 				}
 			}
 			if !genOnly {
-				if err = o.native(ctx, env, files, dir); err != nil {
+				if err = o.native(ctx, t.ID, env, files, dir); err != nil {
 					return fmt.Errorf("%s: %w", t.ID, err)
 				}
 			}
@@ -146,8 +155,25 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 	})
 }
 
-func (o Options) native(ctx context.Context, env []string, files map[string][]byte, out string) error {
-	tmp, err := os.MkdirTemp(o.Source, ".gonapi-build-")
+// A random package directory becomes part of the import path in Go build
+// metadata even with -trimpath. Reserve a stable name per target exclusively.
+// A previous crash or a concurrent build must never cause directory reuse.
+func reservePackage(source, target string) (string, error) {
+	if target == "" || strings.ContainsAny(target, `/\:`) {
+		return "", errors.New("invalid native build target")
+	}
+	dir := filepath.Join(source, ".gonapi-build-"+target)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return "", fmt.Errorf("%s already exists: wait for the active build or inspect the directory", filepath.Base(dir))
+		}
+		return "", err
+	}
+	return dir, nil
+}
+
+func (o Options) native(ctx context.Context, target string, env []string, files map[string][]byte, out string) error {
+	tmp, err := reservePackage(o.Source, target)
 	if err != nil {
 		return err
 	}

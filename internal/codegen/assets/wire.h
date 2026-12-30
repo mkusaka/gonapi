@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+_Static_assert(sizeof(void*) == 8, "gonapi requires a 64-bit target");
+
 // All pointers crossing the ABI point at C memory. The frame owns every
 // allocation except explicitly borrowed, synchronous typed-array views.
 typedef struct slot {
@@ -18,6 +20,7 @@ typedef struct frame {
   slot out;
   uintptr_t receiver, state, token;
   void *promise, *owner;
+  void *env, *direct; // Only synchronous frames may hold JavaScript values.
   struct frame *next;
   char *error;
   size_t used;
@@ -28,6 +31,7 @@ typedef struct frame {
 static inline void *reserve(frame *f, size_t n, size_t width) {
   if (!width || n > (SIZE_MAX - sizeof(block) - 7) / width) return NULL;
   size_t bytes = (n * width + 7) & ~(size_t)7;
+  if (bytes > INT32_MAX) return NULL;
   if (bytes <= sizeof(f->pool) - f->used) {
     void *p = (char*)f->pool + f->used;
     f->used += bytes;
@@ -47,6 +51,8 @@ static inline void dispose(frame *f) {
     free(b);
   }
 }
+int direct_read(frame *f, slot *s, void *dst);
+int direct_write(frame *f, void *src, size_t size, int text);
 void drop_frame(frame *f);
 int wake_owner(void *owner);
 #endif

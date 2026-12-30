@@ -36,7 +36,7 @@ func (g *generator) function(i int, fn compiler.Func) {
 		g.C("job *j=calloc(1,sizeof(job));if(!j)return failure(e,\"out of memory\",false);frame *f=&j->call;")
 	} else {
 		// Initialize the frame header only, without clearing the scratch arena.
-		g.C("frame local;frame *f=&local;memset(f,0,offsetof(frame,pool));")
+		g.C("frame local;frame *f=&local;memset(f,0,offsetof(frame,pool));f->env=e;")
 	}
 	if fn.Variadic {
 		g.C("napi_value *args=reserve(f,count,sizeof(napi_value));if(!args)goto invalid;")
@@ -46,12 +46,28 @@ func (g *generator) function(i int, fn compiler.Func) {
 		g.C("napi_value *args=NULL;")
 	}
 	if capacity > 0 || fn.Constructor || fn.Receiver != "" || fn.Async {
-		g.C("if(napi_get_cb_info(e,info,&count,args,&self,&data)!=napi_ok||count<%d)goto invalid;", minArgs)
+		self, data := "NULL", "NULL"
+		if fn.Constructor || fn.Receiver != "" {
+			self = "&self"
+		}
+		if fn.Async {
+			data = "&data"
+		}
+		g.C("if(napi_get_cb_info(e,info,&count,args,%s,%s)!=napi_ok||count<%d)goto invalid;", self, data, minArgs)
+	}
+	if fn.Constructor || fn.Receiver != "" {
+		name := fn.Receiver
+		if fn.Constructor {
+			name = fn.JSName
+		}
+		// Unique across both classes and independent copies of the addon.
+		g.C("const napi_type_tag tag={(uintptr_t)&api,(uintptr_t)&marker%d};", g.classes[name])
 	}
 	if fn.Constructor {
 		g.C("napi_value target;if(napi_get_new_target(e,info,&target)!=napi_ok||!target)goto invalid;")
 	}
 	if fn.Receiver != "" {
+		g.C("bool match=false;if(napi_check_object_type_tag(e,self,&tag,&match)!=napi_ok||!match)goto invalid;")
 		g.C("void *instance=NULL;if(napi_unwrap(e,self,&instance)!=napi_ok||!instance)goto invalid;f->receiver=(uintptr_t)instance;")
 	}
 	if n > 0 {
@@ -61,6 +77,8 @@ func (g *generator) function(i int, fn compiler.Func) {
 		if fn.Variadic && j == n-1 {
 			g.C("slot *var=&f->args[%d];var->len=count-%d;var->ptr=reserve(f,var->len,sizeof(slot));if(!var->ptr)goto invalid;", j, j)
 			g.C("for(size_t k=0;k<var->len;k++)if(!in%d(e,args[k+%d],f,&((slot*)var->ptr)[k],false))goto invalid;", g.ids[param.Type.Elem.GoType()], j)
+		} else if !fn.Async && param.Type.Kind == "string" {
+			g.C("if(!text_input(e,args[%d],f,&f->args[%d],true))goto invalid;", j, j)
 		} else {
 			// Only the last direct view may borrow. JS property getters invoked by
 			// later arguments could otherwise detach its backing store.
@@ -81,8 +99,11 @@ func (g *generator) function(i int, fn compiler.Func) {
 		g.C("goCall%d(f);", i)
 		g.C("if(f->error)failure(e,f->error,false);")
 		if fn.Constructor {
-			g.C("else if(napi_wrap(e,self,(void*)f->receiver,release_handle,NULL,NULL)==napi_ok)result=self;else{goRelease(f->receiver);failure(e,\"cannot wrap instance\",false);}")
-		} else {
+			g.C("else if(napi_type_tag_object(e,self,&tag)==napi_ok && napi_wrap(e,self,(void*)f->receiver,release_handle,NULL,NULL)==napi_ok)result=self;else{goRelease(f->receiver);failure(e,\"cannot wrap instance\",false);}")
+		} else if result.Kind != "void" {
+			if result.Kind == "string" || result.Kind == "bytes" {
+				g.C("else if(f->direct)result=f->direct;")
+			}
 			g.C("else if(!out%d(e,&f->out,&result))result=failure(e,\"invalid Go result\",false);", out)
 		}
 		g.C("dispose(f);return result;")
@@ -100,7 +121,7 @@ func (g *generator) function(i int, fn compiler.Func) {
 	g.Go("//export goCall%d\nfunc goCall%d(f *C.frame){", i, i)
 	target := "target"
 	if fn.Receiver != "" {
-		g.Go("obj:=cgo.Handle(f.receiver).Value().(*instance[target.%s])", fn.Receiver)
+		g.Go("obj:=receiver[target.%s](f.receiver)", fn.Receiver)
 		target = "obj.value"
 	}
 	args := []string{}
@@ -111,12 +132,16 @@ func (g *generator) function(i int, fn compiler.Func) {
 		g.Go("defer recoverCall(f)")
 	}
 	if fn.Receiver != "" {
-		g.Go("if !obj.mu.TryLock(){fail(f,\"instance is busy\");return};defer obj.mu.Unlock()")
+		g.Go("if obj==nil{fail(f,\"invalid receiver\");return};if !obj.mu.TryLock(){fail(f,\"instance is busy\");return};defer obj.mu.Unlock()")
 	}
 	if n > 0 {
 		g.Go("a:=unsafe.Slice(f.args,%d)", n)
 	}
 	for j, param := range fn.Params {
+		if !fn.Async && param.Type.Kind == "string" {
+			args = append(args, fmt.Sprintf("directString(f,&a[%d])", j))
+			continue
+		}
 		borrow := !fn.Async && j == n-1 && param.Type.Kind == "typed" && !fn.Variadic
 		// Nested typed inputs are private copies. Ordinary []byte always has
 		// independent Go storage, even when C temporarily reads a direct view.
@@ -144,6 +169,13 @@ func (g *generator) function(i int, fn compiler.Func) {
 	if fn.Constructor {
 		g.Go("if value==nil{fail(f,\"nil constructor result\");return};f.receiver=C.uintptr_t(cgo.NewHandle(&instance[target.%s]{value:value}))", fn.JSName)
 	} else if result.Kind != "void" {
+		if !fn.Async && (result.Kind == "bytes" || result.Kind == "string") {
+			data, text := "SliceData", 0
+			if result.Kind == "string" {
+				data, text = "StringData", 1
+			}
+			g.Go("if len(value)>=1024{if len(value)>2147483647||C.direct_write(f,unsafe.Pointer(unsafe.%s(value)),C.size_t(len(value)),%d)==0{fail(f,\"invalid Go result\")};return}", data, text)
+		}
 		g.Go("encode%d(f,&f.out,value)", out)
 	}
 	if fn.Async {
@@ -154,11 +186,7 @@ func (g *generator) function(i int, fn compiler.Func) {
 
 func (g *generator) register(p *compiler.Package) {
 	g.C("NAPI_MODULE_INIT(){napi_env e=env;if(!load_api())return NULL;")
-	async := false
-	for _, f := range p.Funcs {
-		async = async || f.Async
-	}
-	if async {
+	if g.async {
 		g.C("owner *o=new_owner(e);if(!o)return failure(e,\"initialization failed\",false);")
 	} else {
 		g.C("owner *o=NULL;")

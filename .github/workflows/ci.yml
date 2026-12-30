@@ -32,7 +32,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            benchmarks/baseline/go.sum
       - name: Check source formatting
         run: |
           git ls-files -z '*.go' | xargs -0 gofmt -l > "$RUNNER_TEMP/format"
@@ -82,18 +85,40 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            benchmarks/baseline/go.sum
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: go run ./cmd/gonapi build -source ./examples/basic -out ./dist
       - run: node --test tests/basic.test.cjs
-      - name: Native throughput samples
+      - name: Compare napi-go throughput
         if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
-        run: node benchmarks/run.cjs
+        run: |
+          (cd benchmarks/baseline && go build -trimpath -buildmode=c-shared -ldflags='-s -w' -o ../baseline.node .)
+          node benchmarks/run.cjs benchmarks/baseline.node
       - name: Type-check published declarations
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        shell: bash
         run: |
           npm install --no-save --no-audit --no-fund --ignore-scripts --package-lock=false typescript@6.0.3 @types/node@24.19.5
           bash tests/types.sh ./dist
+      - name: Dry run platform package installation
+        run: |
+          go run ./cmd/gonapi pack -source ./examples/basic -out ./npm
+          node tests/platform.cjs
+      - name: Worker teardown and memory smoke test
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        run: node --expose-gc verification/stress.cjs
+      - name: Check package paths and Linux build reproducibility
+        run: node verification/artifacts.cjs
+      - name: Advanced bindings
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        run: |
+          go run ./cmd/gonapi build -source ./examples/advanced -out ./dist-advanced
+          node --expose-gc tests/advanced.cjs
+      - name: End-to-end examples
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        run: node --test tests/examples.test.cjs

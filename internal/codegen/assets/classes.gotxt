@@ -1,0 +1,20 @@
+type instance[T any] struct {
+	mu    sync.Mutex
+	value *T
+}
+
+// A receiver can outlive the JS call during async work. Resolve its handle
+// synchronously and pass a typed Go reference to the worker.
+func receiver[T any](id C.uintptr_t) (obj *instance[T]) {
+	defer func() {
+		if recover() != nil {
+			obj = nil
+		}
+	}()
+	obj, _ = cgo.Handle(id).Value().(*instance[T])
+	return obj
+}
+
+//export goRelease
+func goRelease(id C.uintptr_t) { cgo.Handle(id).Delete() }
+

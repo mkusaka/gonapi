@@ -6,6 +6,8 @@ import (
 	"errors"
 	"sync/atomic"
 	"time"
+
+	"github.com/mkusaka/gonapi/napi"
 )
 
 type User struct {
@@ -69,3 +71,9 @@ func NewCounter() *Counter { return &Counter{} }
 
 //napi:method
 func (c *Counter) Increment() int32 { return c.value.Add(1) }
+
+// CopyView borrows the input during this synchronous call. The result is
+// independently owned by Node even though the Go function returns its input.
+//
+//napi:export
+func CopyView(data napi.BufferView) []byte { return data }

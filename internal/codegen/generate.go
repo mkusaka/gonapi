@@ -30,6 +30,8 @@ type generator struct {
 	ids      map[string]int
 	fields   map[string][]compiler.Field
 	typed    bool
+	classes  map[string]int
+	async    bool
 }
 
 func (g *generator) C(pattern string, args ...any)  { fmt.Fprintf(&g.c, pattern+"\n", args...) }
@@ -41,6 +43,15 @@ func Generate(p *compiler.Package) (map[string][]byte, error) {
 		return nil, fmt.Errorf("empty binding package")
 	}
 	g := generator{ids: map[string]int{}, fields: map[string][]compiler.Field{}}
+	g.classes = make(map[string]int)
+	for _, f := range p.Funcs {
+		g.async = g.async || f.Async
+		if f.Constructor {
+			id := len(g.classes)
+			g.classes[f.JSName] = id
+			g.C("static char marker%d;", id)
+		}
+	}
 	for _, s := range p.Structs {
 		g.fields[s.Name] = s.Fields
 	}
@@ -52,12 +63,26 @@ func Generate(p *compiler.Package) (map[string][]byte, error) {
 	if g.typed {
 		imports += "\nnapi \"github.com/mkusaka/gonapi/napi\""
 	}
-	src := strings.Replace(asset("runtime.gotxt"), "IMPORTS", imports, 1) + "\n" + asset("bounds.gotxt") + "\n" + g.goSrc.String()
+	bridge := asset("bridge.inc")
+	runtime := asset("runtime.gotxt") + "\n" + asset("bounds.gotxt") + "\n"
+	if len(g.classes) > 0 || g.async {
+		imports += "\n\"runtime/cgo\"\n\"sync\""
+	}
+	if len(g.classes) > 0 {
+		bridge += asset("classes.inc")
+		runtime += asset("classes.gotxt") + "\n"
+	}
+	if g.async {
+		imports += "\n\"context\"\n\"sync/atomic\""
+		bridge += asset("async.inc")
+		runtime += asset("async.gotxt") + "\n"
+	}
+	src := strings.Replace(runtime, "IMPORTS", imports, 1) + g.goSrc.String()
 	formatted, err := format.Source([]byte(src))
 	if err != nil {
 		return nil, fmt.Errorf("format generated wrapper: %w", err)
 	}
-	generated := map[string][]byte{"binding.go": formatted, "binding.c": []byte(dynamic(asset("bridge.inc") + "\n" + g.c.String()))}
+	generated := map[string][]byte{"binding.go": formatted, "binding.c": []byte(dynamic(bridge + "\n" + g.c.String()))}
 	for _, name := range []string{"node_api.h", "node_api_types.h", "js_native_api.h", "js_native_api_types.h", "wire.h", "LICENSE"} {
 		dest := name
 		if dest == "LICENSE" {
@@ -103,7 +128,7 @@ func literal(s string) string {
 	b.WriteByte('"')
 	for i := range len(s) {
 		c := s[i]
-		if c >= ' ' && c < 127 && c != '"' && c != '\\' && c != '?' {
+		if c >= ' ' && c < 127 && c != '"' && c != '\\' && c != '?' && c != '(' {
 			b.WriteByte(c)
 		} else {
 			fmt.Fprintf(&b, "\\%03o", c)
