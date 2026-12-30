@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// A wide arithmetic oracle independent of the division guard.
+// A wide arithmetic oracle independent of the allocation guard.
 func check(t *testing.T, n, width int) {
 	got, ok := checkedSize(n, width)
 	product := new(big.Int).Mul(big.NewInt(int64(n)), big.NewInt(int64(width)))
@@ -42,4 +42,38 @@ func FuzzCheckedSize(f *testing.F) {
 	f.Add(65536, 65536)
 	f.Add(-1, 1)
 	f.Fuzz(check)
+}
+
+func checkPool(t *testing.T, size, used, capacity uint64) {
+	next, ok := nextOffset(size, used, capacity)
+	want := used
+	valid := capacity <= math.MaxInt32 && size <= math.MaxInt32 && used <= capacity && size <= (capacity-used)&^7
+	if valid {
+		want += (size + 7) &^ 7
+	}
+	if valid != ok || next != want {
+		t.Fatalf("nextOffset(%d,%d,%d) = %d,%t, want %d,%t", size, used, capacity, next, ok, want, valid)
+	}
+}
+
+func TestPool(t *testing.T) {
+	inputs := []uint64{0, 1, 7, 8, 9, 16, 1023, 1024, 1025, math.MaxInt32, math.MaxInt32 + 1, math.MaxUint64 - 7, math.MaxUint64}
+	for _, capacity := range inputs {
+		for _, used := range inputs {
+			for _, size := range inputs {
+				checkPool(t, size, used, capacity)
+			}
+		}
+	}
+	rnd := rand.New(rand.NewPCG(29, 6))
+	for range 10000 {
+		checkPool(t, rnd.Uint64N(2048), rnd.Uint64N(2048), 1024)
+	}
+}
+
+func FuzzPool(f *testing.F) {
+	f.Add(uint64(8), uint64(1016), uint64(1024))
+	f.Add(uint64(9), uint64(1016), uint64(1024))
+	f.Add(uint64(math.MaxUint64), uint64(1), uint64(0))
+	f.Fuzz(checkPool)
 }

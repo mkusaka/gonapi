@@ -71,3 +71,9 @@ node -e "const {measure,contains}=require('./dist'); console.log(contains(measur
 A module cannot export a function named `then`, as dynamic import would treat the namespace as a thenable. The names `globalThis` and `__esModule` are reserved for type declarations and module interoperability. Methods live in separate namespaces. Locally declared types such as `Record` are valid. In that case the emitter qualifies the corresponding TypeScript built-in through `globalThis`.
 
 Records must use supported field types, even inside a generic alias. For other packages' named records or scalar definitions, adapt to a local record or underlying scalar in a wrapper. Fixed array lengths and integer ranges are runtime checks. Nested byte slices use the wider `Uint8Array` declaration so records can be used in both directions.
+
+## Matching the build context
+
+Set `tags = ["custom", "feature"]` in the `[build]` section of `gonapi.toml` or pass `-tags custom,feature`. The flag replaces the configured list. The selected Go files, generated bindings, native compilation and `gonapi test` use the same tags. `test` runs on the host target. For a foreign target, use `pack` and run Node tests on a matching host.
+
+Use `-offline` for a pre-populated Go module cache and an installed compiler. This disables Go module and toolchain downloads during package loading, tests and compilation. User test code can still access the network.

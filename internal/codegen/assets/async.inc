@@ -49,33 +49,56 @@ int wake_owner(void *p) {
 static void gonapi_shutdown(void *p) {
   owner *o = p;
   goClose(o->state);
+  o->state = 0;
   napi_release_threadsafe_function(o->events,napi_tsfn_abort);
 }
 static void free_owner(napi_env e, void *p, void *hint) { free(p); }
+static bool job_error(napi_env e, const frame *f, napi_value *value) {
+  napi_value text, code = NULL;
+  const char *message = f->error ? f->error : "invalid result";
+  if (f->aborted) {
+    message = "The operation was aborted";
+    CHECK(napi_create_string_utf8(e,"ABORT_ERR",NAPI_AUTO_LENGTH,&code));
+  }
+  CHECK(napi_create_string_utf8(e,message,NAPI_AUTO_LENGTH,&text));
+  CHECK(napi_create_error(e,code,text,value));
+  if (f->aborted) {
+    napi_value name;
+    CHECK(napi_create_string_utf8(e,"AbortError",NAPI_AUTO_LENGTH,&name));
+    napi_property_descriptor desc = {
+      .utf8name="name", .value=name, .attributes=napi_writable | napi_configurable
+    };
+    CHECK(napi_define_properties(e,*value,1,&desc));
+  }
+  return true;
+}
 static void deliver(napi_env e,napi_value ignored,void *context,void *data) {
   if (!e) return;
   owner *o = context;
+  if (!o->state) return;
   for (frame *f = goTake(o->state); f;) {
     job *j = (job*)f;
-    napi_handle_scope scope;
+    napi_handle_scope scope = NULL;
+    // The TSFN callback already owns a scope. A nested scope per completion
+    // bounds temporary handle growth when one notification drains a batch.
     napi_open_handle_scope(e,&scope);
     unwatch(e,j);
-    napi_value value;
+    napi_value value = NULL;
     bool pending=false;
     napi_is_exception_pending(e,&pending);
-    if (!pending && !f->error && j->result(e,&f->out,&value))
+    if (!pending && !f->aborted && !f->error && j->result(e,&f->out,&value))
       napi_resolve_deferred(e,f->promise,value);
     else {
+      value = NULL;
       napi_is_exception_pending(e,&pending);
       if (pending) napi_get_and_clear_last_exception(e,&value);
-      else {
-        napi_value text;
-        napi_create_string_utf8(e,f->error ? f->error : "invalid result",NAPI_AUTO_LENGTH,&text);
-        napi_create_error(e,NULL,text,&value);
+      else if (!job_error(e,f,&value)) {
+        napi_is_exception_pending(e,&pending);
+        if (pending) napi_get_and_clear_last_exception(e,&value);
       }
-      napi_reject_deferred(e,f->promise,value);
+      if (value) napi_reject_deferred(e,f->promise,value);
     }
-    napi_close_handle_scope(e,scope);
+    if (scope) napi_close_handle_scope(e,scope);
     if (!--o->pending) napi_unref_threadsafe_function(e,o->events);
     frame *next=f->next;
     drop_frame(f);

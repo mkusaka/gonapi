@@ -23,6 +23,7 @@ typedef struct frame {
   void *env, *direct; // Only synchronous frames may hold JavaScript values.
   struct frame *next;
   char *error;
+  int aborted;
   size_t used;
   block *blocks;
   uint64_t pool[128];

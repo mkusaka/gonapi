@@ -92,3 +92,30 @@ func FuzzLiteral(f *testing.F) {
 		}
 	})
 }
+
+func TestSynchronousPackage(t *testing.T) {
+	text := compiler.Type{Kind: "string"}
+	p := &compiler.Package{
+		Path:  "example.org/echo",
+		Funcs: []compiler.Func{{GoName: "Echo", JSName: "echo", Params: []compiler.Field{{Type: text}}, Result: text}},
+	}
+	binding, err := Generate(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goCode, cCode := string(binding["binding.go"]), string(binding["binding.c"])
+	for _, unused := range []string{"goOpen", "goRelease", "goClose", "napi_create_threadsafe_function", "runtime/cgo"} {
+		if strings.Contains(goCode, unused) || strings.Contains(cCode, unused) {
+			t.Fatalf("unnecessary runtime code %q", unused)
+		}
+	}
+	if !strings.Contains(goCode, "unsafe.StringData(original)") || !strings.Contains(goCode, `strings.Contains(value, "\uFFFD")`) {
+		t.Fatal("missing lossless immutable string reuse guard")
+	}
+}
+
+func TestLiteralIsNotABISymbol(t *testing.T) {
+	if apiCall.MatchString(literal("napi_unknown(")) {
+		t.Fatal("property name would generate a spurious ABI dependency")
+	}
+}

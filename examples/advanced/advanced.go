@@ -3,6 +3,8 @@ package advanced
 
 import (
 	"context"
+	"runtime"
+
 	"github.com/mkusaka/gonapi/napi"
 )
 
@@ -64,3 +66,6 @@ func Panic() { panic("private details") }
 
 //napi:export
 func PanicAsync(ctx context.Context) { Panic() }
+
+//napi:export
+func ExitAsync(ctx context.Context) { runtime.Goexit() }

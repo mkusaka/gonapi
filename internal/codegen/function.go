@@ -137,9 +137,16 @@ func (g *generator) function(i int, fn compiler.Func) {
 	if n > 0 {
 		g.Go("a:=unsafe.Slice(f.args,%d)", n)
 	}
+	candidate := -1
 	for j, param := range fn.Params {
 		if !fn.Async && param.Type.Kind == "string" {
-			args = append(args, fmt.Sprintf("directString(f,&a[%d])", j))
+			arg := fmt.Sprintf("directString(f,&a[%d])", j)
+			if result.Kind == "string" && candidate < 0 {
+				candidate = j
+				g.Go("original:=%s", arg)
+				arg = "original"
+			}
+			args = append(args, arg)
 			continue
 		}
 		borrow := !fn.Async && j == n-1 && param.Type.Kind == "typed" && !fn.Variadic
@@ -173,6 +180,12 @@ func (g *generator) function(i int, fn compiler.Func) {
 			data, text := "SliceData", 0
 			if result.Kind == "string" {
 				data, text = "StringData", 1
+				// Immutable JS strings can be reused if conversion is lossless. A
+				// lone surrogate would introduce U+FFFD during the UTF-8 read.
+				if candidate >= 0 {
+					g.Go("if a[%d].bits!=0&&len(value)==len(original)&&unsafe.StringData(value)==unsafe.StringData(original)&&!strings.Contains(value,\"\\uFFFD\"){f.direct=a[%d].ptr;return}", candidate, candidate)
+					g.stringAlias = true
+				}
 			}
 			g.Go("if len(value)>=1024{if len(value)>2147483647||C.direct_write(f,unsafe.Pointer(unsafe.%s(value)),C.size_t(len(value)),%d)==0{fail(f,\"invalid Go result\")};return}", data, text)
 		}

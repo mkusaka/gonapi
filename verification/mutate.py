@@ -13,6 +13,11 @@ MUTANTS = (
     ("identifier.go", "b <= 'z'", "b < 'z'", "TestIdentifierAlphabet"),
     ("identifier.go", "b == '$'", "b == '@'", "TestIdentifierAlphabet"),
     ("identifier.go", "b <= '9'", "b < '9'", "TestIdentifierAlphabet"),
+    ("bounds.go", "capacity > 2147483647", "capacity >= 2147483647", "TestPool"),
+    ("bounds.go", "used > capacity", "used >= capacity", "TestPool"),
+    ("bounds.go", "(size + 7) / 8", "(size + 6) / 8", "TestPool"),
+    ("bounds.go", "span > capacity-used", "span >= capacity-used", "TestPool"),
+    ("bounds.go", "return used + span", "return used - span", "TestPool"),
     ("bounds.go", "n < 0", "n <= 0", "TestCheckedSize"),
     ("bounds.go", "width <= 0", "width == 0", "TestCheckedSize"),
     ("bounds.go", "n > 2147483647", "n >= 2147483647", "TestCheckedSize"),
@@ -61,10 +66,11 @@ def main():
         if survivors:
             raise SystemExit(f"Survivors: {survivors}")
         if seconds := os.getenv("FUZZ_SECONDS"):
-            result = test(work, "-fuzz=^FuzzCheckedSize$", f"-fuzztime={int(seconds)}s", "-parallel=2")
-            print(result.stdout)
-            if result.returncode:
-                raise SystemExit("Size fuzzing failed\n" + result.stderr)
+            for target in ("FuzzCheckedSize", "FuzzPool"):
+                result = test(work, f"-fuzz=^{target}$", f"-fuzztime={int(seconds)}s", "-parallel=2")
+                print(result.stdout)
+                if result.returncode:
+                    raise SystemExit(f"{target} failed\n" + result.stderr)
 
 
 if __name__ == "__main__":

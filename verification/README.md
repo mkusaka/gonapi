@@ -1,6 +1,6 @@
 # Verification
 
-The proof checks the production identifier classifier and the allocation guard
+The proof checks the production identifier classifier and the allocation helpers
 that the generator embeds into each addon's Go wrapper. The script stages the
 two sources in one package, adding only a package clause to the wrapper fragment.
 Gobra runs with overflow checking enabled. The v26.09 image is pinned by digest.
@@ -27,6 +27,11 @@ to build or use gonapi.
 - A successful allocation size is exactly the product of a nonnegative count
   and a positive width and fits in a signed 32-bit byte count. Rejected input
   returns a zero size and a false status. The proof uses Gobra's 64-bit int mode.
+- The Go arena cursor advances by the smallest multiple of eight covering
+  the requested bytes. The proof checks that the cursor stays in bounds
+  and keeps eight-byte alignment if it was aligned initially. A failure
+  leaves it unchanged. Capacity and size are bounded by the maximum signed
+  32-bit byte count. The corresponding C allocator remains outside the proof.
 - These contracts do not establish memory safety of C pointers, V8 lifetimes,
   concurrent cleanup or any external runtime. Those require integration tests.
 
@@ -41,7 +46,9 @@ curated mutant set only.
 The byte classifier is checked exhaustively. A deterministic property test
 compares size calculations to arbitrary-precision arithmetic, including inputs
 near the legal allocation limit. Set FUZZ_SECONDS when running the mutation
-runner to fuzz the same oracle. The compiler also compares its complete
+runner to fuzz both allocation helpers. A separate pool oracle uses
+bit masks for rounding and checks exact-fit, overflow and empty cases.
+The compiler also compares its complete
 identifier parser with a regular expression and round-trips parsed directives.
 Each CI run has a short fuzz budget. Scheduled runs use a longer budget.
 
@@ -73,7 +80,7 @@ retention, native memory and the Go runtime. Forcing JavaScript GC does
 not force the Go collector. Review the trend and repeat outliers before
 attributing growth to a particular component.
 
-Native lifecycle runs the full profile nightly. Manual runs offer up to
+Native lifecycle runs the full profile nightly and on main when the runtime, basic example, stress driver or workflow changes. Manual runs offer up to
 four hours on hosted runners. For a continuous 24-hour qualification,
 use a dedicated host with no CI job time limit and a trusted revision.
 Keep the same Node process running and retain every sample.

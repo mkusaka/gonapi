@@ -6,7 +6,7 @@ proof=$(mktemp -d)
 trap 'rm -rf "$proof"' EXIT
 cp internal/verify/identifier.go "$proof"
 { echo 'package verify'; echo; cat internal/codegen/assets/bounds.gotxt; } > "$proof/bounds.go"
-test "$(grep -h '^ensures ' "$proof"/*.go | wc -l)" -eq 7
+test "$(grep -h '^ensures ' "$proof"/*.go | wc -l)" -eq 12
 args=(--overflow -i identifier.go bounds.go)
 if [[ -n ${GOBRA_JAR:-} ]]; then
   (cd "$proof"; java -Xss32m -jar "$GOBRA_JAR" "${args[@]}")

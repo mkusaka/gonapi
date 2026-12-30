@@ -67,7 +67,7 @@ jobs:
   native:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -94,7 +94,7 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: go run ./cmd/gonapi build -source ./examples/basic -out ./dist
-      - run: node --test tests/basic.test.cjs
+      - run: node --test tests/basic.test.cjs tests/properties.cjs
       - name: Compare napi-go throughput
         if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
         run: |
@@ -119,6 +119,15 @@ jobs:
         run: |
           go run ./cmd/gonapi build -source ./examples/advanced -out ./dist-advanced
           node --expose-gc tests/advanced.cjs
+          ./node_modules/.bin/tsc --strict --noEmit --types node --target es2022 --module nodenext tests/advanced.ts
       - name: End-to-end examples
         if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
         run: node --test tests/examples.test.cjs
+      - name: Inspect four cross-compiled native modules
+        if: >-
+          matrix.os == 'ubuntu-24.04' && matrix.node == 24 &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        timeout-minutes: 25
+        run: |
+          go run ./cmd/gonapi pack -compiler zig -all -source examples/basic -out npm-cross
+          node tests/cross.cjs

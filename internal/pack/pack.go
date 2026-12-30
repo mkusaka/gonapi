@@ -4,16 +4,13 @@ package pack
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/mkusaka/gonapi/internal/compiler"
-	"github.com/mkusaka/gonapi/internal/toolchain"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
-)
 
-var validName = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)
-var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+	"github.com/mkusaka/gonapi/internal/compiler"
+	"github.com/mkusaka/gonapi/internal/toolchain"
+)
 
 // Conditional exports are evaluated in insertion order by Node and TypeScript.
 type Conditions struct {
@@ -35,12 +32,6 @@ type Meta struct {
 	Libc     []string          `json:"libc,omitempty"`
 }
 
-func (m Meta) Validate() error {
-	if len(m.Name) > 214 || !validName.MatchString(m.Name) || !versionPattern.MatchString(m.Version) {
-		return fmt.Errorf("invalid npm package name or version")
-	}
-	return nil
-}
 func (m Meta) Manifest() []byte { b, _ := json.MarshalIndent(m, "", "  "); return append(b, '\n') }
 
 func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string][]byte, error) {
@@ -68,8 +59,8 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 		js += "switch (id) {\n"
 		for _, t := range targets {
 			name := m.Name + "-" + t.ID
-			if len(name) > 214 {
-				return nil, fmt.Errorf("platform package name too long")
+			if !validPackageName(name) {
+				return nil, fmt.Errorf("invalid platform package name after appending target suffix")
 			}
 			m.Optional[name] = m.Version
 			js += fmt.Sprintf("case %q: module.exports = require(%q); break\n", t.ID, name)

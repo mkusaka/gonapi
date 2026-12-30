@@ -38,14 +38,25 @@ test('instances and independent handles',()=>{
   assert.deepEqual([a.increment(),a.increment(),b.increment()],[1,2,1])
   assert.throws(()=>a.increment.call({}))
 })
-test('async results and AbortSignal',async()=>{
-  const r=await Promise.all(Array.from({length:512},(_,i)=>addon.doubleAsync(i)))
-  assert(r.every((v,i)=>v===i*2))
+test('async capacity is bounded and available again after delivery', async () => {
+  // No yield between calls. Workers may finish immediately, but delivery
+  // cannot decrement the pending count until the next event-loop turn.
+  const pending = Array.from({ length: 4096 }, (_, i) => addon.doubleAsync(i))
+  assert.throws(() => addon.doubleAsync(0), {
+    code: 'ERR_GONAPI',
+    message: 'too many pending calls'
+  })
+  const results = await Promise.all(pending)
+  assert(results.every((value, i) => value === i * 2))
+  assert.equal(await addon.doubleAsync(21), 42)
+})
+test('AbortSignal',async()=>{
   const c=new AbortController()
   const p=addon.wait(3000,{signal:c.signal})
   c.abort()
-  await assert.rejects(p)
-  await assert.rejects(addon.wait(3000,{signal:c.signal}))
+  const aborted = { name: 'AbortError', code: 'ABORT_ERR' }
+  await assert.rejects(p, aborted)
+  await assert.rejects(addon.wait(3000,{signal:c.signal}), aborted)
 })
 test('worker registration and cleanup',async()=>{
   const code="const {workerData,parentPort}=require('node:worker_threads');require(workerData).doubleAsync(21).then(x=>parentPort.postMessage(x))"

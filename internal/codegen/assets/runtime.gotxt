@@ -22,10 +22,9 @@ func alloc(f *C.frame, n, width int) unsafe.Pointer {
 	if size == 0 {
 		return unsafe.Pointer(&f.pool[0])
 	}
-	span := (uintptr(size) + 7) &^ 7
-	if span <= unsafe.Sizeof(f.pool)-uintptr(f.used) {
+	if next, fits := nextOffset(uint64(size), uint64(f.used), uint64(unsafe.Sizeof(f.pool))); fits {
 		p := unsafe.Add(unsafe.Pointer(&f.pool[0]), uintptr(f.used))
-		f.used += C.size_t(span)
+		f.used = C.size_t(next)
 		return p
 	}
 	p := C.reserve(f, C.size_t(n), C.size_t(width))

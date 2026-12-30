@@ -13,6 +13,23 @@
 #define SYMBOL(name) dlsym(RTLD_DEFAULT, name)
 #endif
 
+// Go runtime threads may outlive the last Node Worker. Linux c-shared
+// libraries have DF_1_NODELETE. Keep the same process lifetime elsewhere.
+static bool pin_runtime(void) {
+#ifdef _WIN32
+  HMODULE module;
+  return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            (LPCWSTR)(uintptr_t)&pin_runtime, &module) != 0;
+#elif defined(__APPLE__)
+  Dl_info info;
+  if (!dladdr((void*)&pin_runtime, &info)) return false;
+  // Intentionally retain one loader reference for the process lifetime.
+  return dlopen(info.dli_fname, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD) != NULL;
+#else
+  return true;
+#endif
+}
+
 // Resolve once, including on Windows where the host supplies the ABI.
 // Generated API_DECLS retains the exact upstream prototype of every symbol.
 API_DECLS

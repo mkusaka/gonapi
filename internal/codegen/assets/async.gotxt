@@ -96,35 +96,47 @@ func launch(f *C.frame, fn func(context.Context)) {
 	val, _ := live.Load(f.token)
 	w := val.(*work)
 	go func() {
-		func() {
-			defer recoverCall(f)
-			if w.Err() == nil {
-				fn(w.Context)
+		returned := false
+		// Always hand off the frame, even when user code calls runtime.Goexit.
+		defer func() {
+			if recover() != nil {
+				fail(f, "panic in Go callback")
+			} else if !returned {
+				fail(f, "Go callback exited")
 			}
-			if err := w.Err(); err != nil {
-				fail(f, err.Error())
-			}
+			w.complete(f)
 		}()
-		live.Delete(f.token)
-		w.cancel()
-		d := w.d
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		if d.closed {
-			C.drop_frame(f)
-			return
+		if w.Err() == nil {
+			fn(w.Context)
 		}
-		if d.head == nil {
-			if C.wake_owner(f.owner) != 0 {
-				delete(d.jobs, f.token)
-				C.drop_frame(f)
-				return
-			}
-			d.head = f
-		} else {
-			d.tail.next = f
+		if w.Err() != nil {
+			f.aborted = 1
 		}
-		d.tail = f
+		returned = true
 	}()
 }
 
+func (w *work) complete(f *C.frame) {
+	// The same mutex serializes notifications, queue transfer, and shutdown.
+	// After goClose marks the dispatcher closed, workers may only free frames.
+	live.Delete(f.token)
+	w.cancel()
+	d := w.d
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		C.drop_frame(f)
+		return
+	}
+	if d.head == nil {
+		if C.wake_owner(f.owner) != 0 {
+			delete(d.jobs, f.token)
+			C.drop_frame(f)
+			return
+		}
+		d.head = f
+	} else {
+		d.tail.next = f
+	}
+	d.tail = f
+}

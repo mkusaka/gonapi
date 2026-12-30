@@ -26,12 +26,13 @@ func asset(name string) string {
 }
 
 type generator struct {
-	c, goSrc strings.Builder
-	ids      map[string]int
-	fields   map[string][]compiler.Field
-	typed    bool
-	classes  map[string]int
-	async    bool
+	c, goSrc    strings.Builder
+	ids         map[string]int
+	fields      map[string][]compiler.Field
+	typed       bool
+	classes     map[string]int
+	async       bool
+	stringAlias bool
 }
 
 func (g *generator) C(pattern string, args ...any)  { fmt.Fprintf(&g.c, pattern+"\n", args...) }
@@ -60,6 +61,9 @@ func Generate(p *compiler.Package) (map[string][]byte, error) {
 	}
 	g.register(p)
 	imports := "target " + strconv.Quote(p.Path)
+	if g.stringAlias {
+		imports += "\n\"strings\""
+	}
 	if g.typed {
 		imports += "\nnapi \"github.com/mkusaka/gonapi/napi\""
 	}
@@ -108,7 +112,7 @@ func dynamic(src string) string {
 		n := strings.TrimSuffix(key, "(")
 		fmt.Fprintf(&b, "  __typeof__(&%s) p_%s;\n", n, n)
 	}
-	b.WriteString("} symbols;\nstatic symbols api;\nstatic atomic_int loaded;\nstatic bool load_api(void){\n int initial=0;\n if (atomic_compare_exchange_strong(&loaded,&initial,1)){\n")
+	b.WriteString("} symbols;\nstatic symbols api;\nstatic atomic_int loaded;\nstatic bool load_api(void){\n int initial=0;\n if (atomic_compare_exchange_strong(&loaded,&initial,1)){\n  if (!pin_runtime()){atomic_store(&loaded,-1);return false;}\n")
 	for _, key := range names {
 		n := strings.TrimSuffix(key, "(")
 		fmt.Fprintf(&b, "  if (!(api.p_%[1]s=(__typeof__(api.p_%[1]s))SYMBOL(\"%[1]s\"))) {atomic_store(&loaded,-1); return false;}\n", n)

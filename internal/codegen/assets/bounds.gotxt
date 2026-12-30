@@ -20,3 +20,25 @@ func checkedSize(n int, width int) (size int, valid bool) {
 	}
 	return n * width, true
 }
+
+// nextOffset reserves the smallest multiple of eight that can hold size bytes.
+/*@
+requires 0 <= size && 0 <= used && 0 <= capacity
+ensures ok == (capacity <= 2147483647 && size <= 2147483647 && used <= capacity && ((size+7)/8)*8 <= capacity-used)
+ensures ok ==> (used <= next && next <= capacity && size <= next-used && next-used < size+8)
+ensures ok ==> (next-used)%8 == 0
+ensures ok && used%8 == 0 ==> next%8 == 0
+ensures !ok ==> next == used
+decreases
+@*/
+func nextOffset(size, used, capacity uint64) (next uint64, ok bool) {
+	if capacity > 2147483647 || size > 2147483647 || used > capacity {
+		return used, false
+	}
+	span := (size + 7) / 8 * 8
+	//@ assert size <= span && span < size + 8
+	if span > capacity-used {
+		return used, false
+	}
+	return used + span, true
+}

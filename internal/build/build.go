@@ -202,9 +202,30 @@ func (o Options) native(ctx context.Context, target string, env []string, files 
 	if err = cmd.Run(); err != nil {
 		return fmt.Errorf("build native module: %w\n%s", err, diag.String())
 	}
+	// Zig can supply ELF DWARF even when Go strips its own symbols. Use
+	// the same toolchain for postprocessing, including on non-Linux hosts.
+	if !o.Debug && strings.HasPrefix(target, "linux-") {
+		for _, setting := range env {
+			if strings.HasPrefix(setting, `CC="`) && strings.Contains(setting, `" cc -target `) {
+				zig, _, _ := strings.Cut(strings.TrimPrefix(setting, `CC="`), `" cc -target `)
+				stripped := dest + ".stripped"
+				cmd := exec.CommandContext(ctx, zig, "objcopy", "--strip-debug", dest, stripped)
+				if err := cmd.Run(); err != nil {
+					return fmt.Errorf("strip Zig debug sections: %w", err)
+				}
+				dest = stripped
+				break
+			}
+		}
+	}
 	b, err := os.ReadFile(dest)
 	if err != nil {
 		return err
+	}
+	if !o.Debug {
+		if err := checkRelease(b, o.Source); err != nil {
+			return err
+		}
 	}
 	return os.WriteFile(filepath.Join(out, "addon.node"), b, 0644)
 }

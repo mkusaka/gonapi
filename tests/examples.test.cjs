@@ -3,7 +3,7 @@
 const { after, before, test } = require('node:test')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
-const { mkdtempSync, rmSync } = require('node:fs')
+const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { gunzipSync } = require('node:zlib')
@@ -12,7 +12,7 @@ const run = require('./run.cjs')(process.cwd(), 240_000)
 const scratch = mkdtempSync(join(tmpdir(), 'gonapi-examples-'))
 const cli = join(scratch, process.platform === 'win32' ? 'gonapi.exe' : 'gonapi')
 
-before(() => run('go', ['build', '-trimpath', '-buildvcs=false', '-o', cli, './cmd/gonapi']))
+before(() => run('go', ['build', '-buildvcs=false', '-o', cli, './cmd/gonapi']))
 after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }))
 
 function build(name, args = ['-source', './examples/' + name]) {
@@ -61,4 +61,60 @@ test('binary digest agrees with Node for empty and offset views', () => {
   for (const input of [data, data.subarray(1), data.subarray(3, 3)]) {
     assert.equal(digest(input), createHash('sha256').update(input).digest('hex'))
   }
+})
+
+test('a new project honors config, replaces generated files and protects edits', () => {
+  const project = join(scratch, 'sample project')
+  run(cli, ['new', project])
+  const invoke = require('./run.cjs')(project, 240_000)
+  const read = file => readFileSync(join(project, file), 'utf8')
+  const write = (file, text) => writeFileSync(join(project, file), text)
+  const has = file => existsSync(join(project, file))
+  const command = (...args) => invoke(cli, args)
+  assert.match(read('gonapi.toml'), /\[package\]/)
+  assert.match(read('addon.go'), /func Add\(/)
+  assert.throws(() => command('init'))
+
+  write('extra.go', `//go:build extra
+
+package addon
+
+func Twice(n int32) int32 { return n * 2 }
+`)
+  write('gonapi.toml', `[package]
+name = "@example/math"
+version = "0.2.0-rc.1"
+source = "."
+
+[build]
+tags = ["extra"]
+napi_version = 8
+
+[exports]
+include = ["Add", "Twice"]
+`)
+  const api = command('explain', '-offline')
+  assert.match(api, /function twice\(n: number\): number/)
+  assert.doesNotMatch(command('explain', '-offline', '-include', 'Add'), /twice/)
+  command('gen', '-offline')
+  assert.equal(read('dist/index.d.ts'), api)
+  assert(has('dist/generated/binding.go'))
+  assert(has('dist/generated/binding.c'))
+  assert(!has('dist/addon.node'))
+
+  command('build', '-offline')
+  assert(!has('dist/generated'))
+  assert.equal(read('dist/index.d.ts'), api)
+  const manifest = JSON.parse(read('dist/package.json'))
+  assert.equal(manifest.name, '@example/math')
+  assert.equal(manifest.version, '0.2.0-rc.1')
+  invoke(process.execPath, ['-e', "const m = require('./dist'); if (m.add(m.twice(20), 2) !== 42) process.exit(1)"])
+
+  write('dist/index.d.ts', '// edited')
+  assert.throws(() => command('clean'))
+  assert.equal(read('dist/index.d.ts'), '// edited')
+  write('dist/index.d.ts', api)
+  command('clean')
+  assert(!has('dist'))
+  assert(has('addon.go'))
 })

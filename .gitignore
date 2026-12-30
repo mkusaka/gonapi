@@ -42,3 +42,7 @@ go.work.sum
 node_modules/
 .gonapi-*/
 *.tgz
+
+/dist-advanced/
+/lifecycle.jsonl
+/npm-cross/

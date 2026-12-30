@@ -6,13 +6,14 @@ test -f "$out/index.d.ts"
 sample=$(mktemp -d "$out/types.XXXXXXXX")
 trap 'rm -rf "$sample"' EXIT
 cat > "$sample/consumer.ts" <<'TS'
-import { add, noop, divide, echo, copyBytes, read, makeUser, doubleAsync, Counter, type User } from '../index.js'
+import { add, noop, divide, echo, copyBytes, copyView, read, makeUser, doubleAsync, Counter, type User } from '../index.js'
 import type { Buffer } from 'node:buffer'
 
 const user: User = makeUser(1)
 const sum: number = add(divide(1, 2), read(user))
 const text: string = echo(user.name)
 const bytes: Buffer = copyBytes(new Uint8Array(3))
+const viewed: Buffer = copyView(bytes)
 const counter = new Counter()
 const n: number = counter.increment()
 const nothing: void = noop()

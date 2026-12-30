@@ -58,3 +58,21 @@ versions and advise users to reinstall the last verified version. Publish
 a corrected version only after repeating candidate review. Never overwrite
 versioned artifacts. Follow [the security policy](../SECURITY.md) for private
 reports.
+
+### Reproducibility checks
+
+The Go linker records the generated package's import path in build metadata.
+A randomly named package directory made this path vary even with
+`-trimpath`. An experiment with a virtual overlay failed because cgo
+needed a real working directory. The builder now exclusively creates
+`.gonapi-build-<target>` under the source directory. Builds for distinct
+targets use separate directories. For a second build of the same target,
+wait for the first one to finish. If a previous build was interrupted,
+inspect any leftover directory and preserve user files before retrying.
+
+After both host builds, run `node verification/artifacts.cjs`. It checks
+the files for the current checkout, home and runner temporary paths, then
+prints SHA-256 digests of the single and split native binaries. CI requires
+those digests to match on Linux. The check detects build-mode drift on a
+single host. Stronger reproducibility claims require independent clean
+builds and an explicit compiler and platform matrix.

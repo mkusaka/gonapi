@@ -67,3 +67,30 @@ test('large synchronous results retain string semantics and copy buffer views', 
     assert.deepEqual(borrowed, owned)
   }
 })
+
+test('early goroutine exits and cleanup exceptions reject only their own call', async () => {
+  const marker = new Error('cleanup failed')
+  const signal = {
+    aborted: false,
+    addEventListener() {},
+    removeEventListener() { throw marker }
+  }
+  await Promise.all([
+    assert.rejects(addon.exitAsync(), { message: 'Go callback exited' }),
+    assert.rejects(addon.snapshot(Uint8Array.of(1), { signal }), error => error === marker),
+    addon.snapshot(Uint8Array.of(2)).then(value => assert.equal(value[0], 2))
+  ])
+})
+
+test('later getters cannot invalidate earlier typed-array snapshots', () => {
+  const first = Float32Array.of(7)
+  const pair = [first, null]
+  Object.defineProperty(pair, '1', {
+    get() {
+      structuredClone(first.buffer, { transfer: [first.buffer] })
+      return Float32Array.of(8)
+    }
+  })
+  assert.deepEqual(addon.echoArray(pair), [Float32Array.of(7), Float32Array.of(8)])
+  assert.equal(first.byteLength, 0)
+})

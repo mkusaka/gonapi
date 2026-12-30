@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -68,4 +69,39 @@ func FuzzDirective(f *testing.F) {
 			t.Fatal("directive failed to round trip")
 		}
 	})
+}
+
+// The TypeScript spelling of a property must decode to its original JS key.
+// Include punctuation which could otherwise change the declaration structure.
+func TestDeclarationKeysProperty(t *testing.T) {
+	alphabet := []rune("aB_$09-.<>\\\"/:;{}?雪🙂 ")
+	check := func(input []byte, optional bool) bool {
+		key := []rune{'x'}
+		for _, b := range input {
+			key = append(key, alphabet[int(b)%len(alphabet)])
+		}
+		field := Field{JSName: string(key), Type: Type{Kind: "string"}, Optional: optional}
+		var w declarationWriter
+		w.field(field)
+		suffix := ": string;\n"
+		if optional {
+			suffix = "?" + suffix
+		}
+		name, ok := strings.CutSuffix(w.String(), suffix)
+		if !ok || strings.Count(w.String(), "\n") != 1 {
+			return false
+		}
+		name, ok = strings.CutPrefix(name, "  ")
+		if !ok {
+			return false
+		}
+		if asciiIdentifier.MatchString(name) {
+			return name == field.JSName
+		}
+		var decoded string
+		return json.Unmarshal([]byte(name), &decoded) == nil && decoded == field.JSName
+	}
+	if err := quick.Check(check, &quick.Config{MaxCount: 1000}); err != nil {
+		t.Fatal(err)
+	}
 }
