@@ -2,7 +2,6 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { Worker } = require('node:worker_threads')
 const addon = require('../dist')
-const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -61,12 +60,13 @@ test('worker registration and cleanup',async()=>{
 test('offline npm installation from a packed archive',()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'gonapi-'))
   try{
-    const npm=(...args)=>execFileSync('npm',args,{cwd:tmp,encoding:'utf8',shell:process.platform==='win32',stdio:['ignore','pipe','pipe']})
+    const run = require('./run.cjs')(tmp)
+    const npm = (...args) => run('npm', args)
     fs.cpSync(path.resolve('dist'),path.join(tmp,'pkg'),{recursive:true})
     const [pkg]=JSON.parse(npm('pack','./pkg','--json','--ignore-scripts','--offline'))
     const names=pkg.files.map(f=>f.path).sort()
     assert.deepEqual(names,['addon.node','index.d.ts','index.js','index.mjs','package.json'])
     npm('install','./'+pkg.filename,'--offline','--ignore-scripts','--no-audit','--no-fund')
-    execFileSync(process.execPath,['-e',"if(require('basic').add(20,22)!==42)process.exit(1)"],{cwd:tmp})
+    run(process.execPath,['-e',"if(require('basic').add(20,22)!==42)process.exit(1)"])
   } finally {fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3})}
 })
