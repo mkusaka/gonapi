@@ -71,6 +71,7 @@ async function run() {
   const initial = process.memoryUsage()
   console.log(JSON.stringify({ warmup: initial }))
   let round = 0
+  let elapsedMs
   do {
     // A referenced timer also detects unresolved promises after all other handles close.
     const watchdog = setTimeout(() => {
@@ -82,11 +83,14 @@ async function run() {
     global.gc()
     const memory = process.memoryUsage()
     const growthMiB = (memory.rss - initial.rss) / 1048576
+    // Gate completion on the reported sample. Time spent writing the log
+    // must not satisfy a duration that the final sample has yet to reach.
+    elapsedMs = Math.floor(performance.now() - started)
     console.log(JSON.stringify({
-      round: ++round, elapsedMs: Math.round(performance.now() - started),
+      round: ++round, elapsedMs,
       sync: round * sizes[0], async: round * sizes[1], workers: round * sizes[2],
       growthMiB, ...memory
     }))
     assert(growthMiB <= maxGrowth, 'RSS growth exceeded configured budget')
-  } while (round < (full ? 10 : 2) || performance.now() - started < seconds * 1000)
+  } while (round < (full ? 10 : 2) || elapsedMs < seconds * 1000)
 }

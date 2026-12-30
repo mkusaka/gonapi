@@ -42,7 +42,12 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: go run ./cmd/gonapi build -source ./examples/basic -out ./dist
+      - run: node --test verification/candidate.test.cjs
       - name: Exercise ten million sync calls and one million promises
         env:
           SOAK_SECONDS: ${{ inputs.seconds || '0' }}
-        run: node --expose-gc verification/stress.cjs --full
+        shell: bash
+        run: |
+          set -eo pipefail
+          node --expose-gc verification/stress.cjs --full | tee "$RUNNER_TEMP/lifecycle.jsonl"
+          node verification/candidate.cjs --counts-only "$RUNNER_TEMP/lifecycle.jsonl"

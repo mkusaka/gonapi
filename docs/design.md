@@ -43,3 +43,38 @@ integration tests. Running a cross compiler checks linking. A package needs a
 successful installation and runtime test on the destination platform before it
 is listed as supported. See [benchmarks](../benchmarks/README.md) for the
 measurement protocol and [runtime](runtime.md) for ownership requirements.
+
+## Packaging review
+
+Host builds and cross builds both load Go export data under their selected
+target. A multi-target pack rejects mismatched declarations before switching
+the published output directory. The loader supplies an ordered TypeScript
+condition and ESM aliases to avoid collisions between generated identifiers
+and user exports. Optional packages pin the same canonical version as the
+loader. Installation tests use actual packed tarballs, with network access
+and lifecycle scripts disabled.
+
+Go path trimming and stripped Go symbols did not remove all DWARF sections
+from a Linux arm64 module linked by Zig. The release path now uses the
+selected Zig toolchain to remove ELF debug sections and checks for the
+source, home, cache and runner directory names before copying the result.
+The artifact tests independently inspect installed file allowlists and
+known directory strings. Application code may embed arbitrary data, so the
+checks cannot establish that all third-party inputs are safe to publish.
+Debug builds intentionally keep compiler information. Keep them private.
+
+## Repeated cross-build measurements
+
+Two managed Zig builds of the basic example, including a second offline
+pack, produced byte-identical Linux x64, Linux arm64 and macOS arm64
+modules on the same Linux host. The Windows x64 files had equal sizes.
+Their 40 differing bytes were confined to the COFF hash, Go build ID
+suffix and debug directory metadata including the CodeView identifier.
+The exported Node-API registration symbol remained present.
+
+Zig 0.14.1 rejected the no-insert-timestamp argument. Explicit Brepro,
+disabling native debug information, an absolute linker temporary directory,
+and omitting the Go build ID did not produce matching fresh DLLs.
+Do not discard metadata or normalize bytes after linking to mask the
+difference. Leave Windows byte reproducibility open and qualify each host
+and toolchain before promising identical binaries.

@@ -1,20 +1,100 @@
-# Delivery plan
+# Delivery and evidence
 
-A phase closes when its acceptance checks pass. Published releases and support claims require separate evidence.
+The target is a native Node-API package that accepts ordinary Go code,
+minimizes cross-language transfers, and ships without a compiler on the
+consumer machine. The Go command and a native toolchain remain build-time
+requirements. A managed compiler handles the common cross-build path.
 
-| Phase | Deliverable | Acceptance |
+| Phase | Implementation | Acceptance and evidence |
 | --- | --- | --- |
-| P0 | Evaluate native call paths | Compare buffer, string and record prototypes |
-| P1 | Architecture and repository | Go module, CI and test fixtures |
-| P2 | Binding compiler | Load an importable package, generate native wrappers and declarations, invoke from Node |
-| P3 | Conversion and performance | Exercise edge cases, allocations and repeatable performance comparisons |
-| P4 | Developer tooling | Generate, build, diagnose, cache and select targets without handwritten C |
-| P5 | Async and lifetime | Test promises, cancellation, classes and worker teardown |
-| P6 | Distribution | Install and load packed artifacts on Linux x64/arm64, macOS arm64 and Windows x64 |
-| P7 | Hardening | Sustained load, memory trends, compatibility and regression checks |
-| P8 | Stable release | Review API, documentation, maintenance and reproducible release evidence |
+| P0 · Native prototypes | Compared specialized C and minimal cgo plus purego | [Trade-offs](design.md) recorded. Native backend selected. |
+| P1 · Project foundation | Module, CI, source fixtures and verification | Local Go tests, race tests and vet. Workflows pinned with pinact and checked by actionlint. |
+| P2 · Compiler | Go package loading, typed intermediate representation, C and Go generation, TypeScript declarations | Basic CJS and ESM calls verified on Linux x64. Go and TypeScript negative tests check the binding surface. |
+| P3 · Conversion | Checked numeric ranges, strings, bytes, typed views, records, arrays, maps, optional fields and concrete generic aliases | [Benchmark](../benchmarks/README.md) and generated-input tests. Record paths consistently improved in the sample. String and byte rankings vary by run. |
+| P4 · Tooling | Scaffolding, configuration, diagnostics, source generation, build, watch, tests, toolchain manager and packaging | Six local CLI and example scenarios passed, including a fresh project with spaces in the name and protection for edited output. |
+| P5 · Lifecycle | Per-environment dispatch, bounded queues, class handles, cancellation and cleanup | Basic and advanced suites each passed eight tests on Node 24 Linux x64. Capacity test covers rejection at 4,096 outstanding calls and recovery. |
+| P6 · Distribution | Single package and per-platform npm packages with typed ESM and CJS consumers | Linux x64 offline installation passed. Check the runtime matrix below before claiming support. |
+| P7 · Hardening | Property tests, fuzzing, mutation testing, Gobra, workload and memory checks | The full count profile passed on Linux x64. Continuous 24-hour qualification is outstanding. See [verification](../verification/README.md). |
+| P8 · Stable release | Compatibility policy, release rehearsal, issue handling and upgrade guidance | [Release review](release.md) requires a passing matrix, continuous soak evidence, two independent builds, and approval for distribution. No public release is implied by a commit. |
 
-## Progress
+## Distribution checks
 
-- P0 prototype comparison completed. The new implementation needs its own measurements.
-- P1–P8 in development. Track remaining work as each path is exercised.
+Each target requires an actual package installation and invocation. Binary
+format inspection alone never qualifies a host. The CI job exercises the
+loader, offline tarball installation, strict declarations, Worker teardown
+and native results. Linux x64 also runs Node 22 and 26.
+
+| Target | Runtime evidence |
+| --- | --- |
+| Linux x64, glibc | Node 24.24.0 locally. The single package, split package and separate source copy produced identical native binaries using the same local toolchain and Go cache. |
+| Linux arm64, glibc | Node 24 passed on the earlier [CI revision](https://github.com/mkusaka/gonapi/actions/runs/52783730374). Recheck after runtime changes. |
+| macOS arm64 | Awaiting host execution. |
+| Windows x64 | Awaiting host execution. |
+
+The managed Zig build produced all four Node-API modules. Header, target
+architecture, package name, platform metadata and entry point name checks
+passed. The Linux x64 Zig module also executed in Node.js locally. These
+checks complement host CI. They do not qualify Windows or macOS by themselves.
+
+The same Linux x64 add-on passed offline installation as both an unscoped
+package and a scoped prerelease. Removing the optional dependency or the
+native file produced the expected diagnostic. A clean install using npm's
+lockfile restored the native package. The loader preserved an exception
+raised by a package that was present but failed to initialize.
+
+## Review log
+
+- A Windows cross build exposed a collision with Winsock's shutdown symbol.
+  Prefix the generated cleanup hook and inspect PE machine type in CI.
+  A previous Windows runner also exposed an unexpanded API declaration
+  marker. Normalize embedded CRLF templates and check all assets against LF.
+- A Linux arm64 cross build included Zig debug paths even with Go trimming.
+  Remove ELF debug sections and reject release outputs with known local
+  locations. Do not publish debug builds.
+- Build and pack initially disagreed when the temporary import path was
+  random. Reserve a stable directory per target. Verify a deterministic
+  digest on Linux. Same-checkout comparison is weaker than two clean builds.
+- The original Buffer comparison measured different ownership policies.
+  Split it into owned and borrowed cases and preflight output independence.
+- A worker startup timeout occurred during concurrent cold builds. A shorter
+  100-worker profile passed after increasing readiness timeout from five to
+  thirty seconds. Preserve timeout and memory failures as test failures.
+- Gobra checks identifier classification, byte-count bounds and aligned
+  arena advancement. It does not verify the whole runtime, C allocation,
+  garbage collection or JavaScript concurrency. The [proof job](https://github.com/mkusaka/gonapi/actions/runs/52785251089/job/163384205508) passed. All 14 targeted mutations
+  were detected. This is a count of selected mutants, not a coverage claim.
+
+## Lifecycle results
+
+A full local run on the Linux x64 release-mode fixture finished in 338.284
+seconds with exit status zero. Ten rounds exercised 10 million synchronous
+calls, one million Promise results, and 1,000 Worker terminations with queued
+jobs. Peak sampled RSS was 39.32 MiB above warmup. Final growth was 31.69
+MiB against the 256 MiB budget. The counts and memory checker accepted the
+transcript. A portion was copied from the console, so it is not an original
+release log. The separate 24-hour check rejected this short run as expected.
+The result does not rule out slow leaks.
+
+## Outstanding work for stable distribution
+
+1. Recheck all native jobs on the same release revision and exercise realistic
+   consumer lockfiles and platform fallbacks.
+2. Repeat the full stress profile in a continuous 24-hour run, inspect
+   memory trends and repeat benchmarks on a quiet host.
+3. Review the exported API, packaging and licensing. Compare artifacts from
+   two independent clean builds before tagging any release.
+4. Track secondary work separately. Candidates include more flexible queue
+   limits, expanded native-library discovery and broader architecture support.
+
+## Measurement environment
+
+Local validation used Go 1.27.5, Node 24.24.0, TypeScript 6.0.3 and Node
+declarations 24.19.5 on Linux x64. The managed cross compiler was Zig
+0.14.1. The references above distinguish local results from GitHub Actions.
+A queued or cancelled job provides no positive platform evidence.
+
+The [hosted lifecycle run](https://github.com/mkusaka/gonapi/actions/runs/52785251039)
+also passed the count profile on the pre-normalization revision, with peak
+sampled RSS growth of 44.60 MiB. The Windows DLL still has a documented
+[metadata difference](design.md) across fresh cross builds. A continuous
+24-hour qualification has yet to be performed.
