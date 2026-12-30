@@ -1,0 +1,45 @@
+package verify
+
+import (
+	"math"
+	"math/big"
+	"math/rand/v2"
+	"testing"
+)
+
+// A wide arithmetic oracle independent of the division guard.
+func check(t *testing.T, n, width int) {
+	got, ok := checkedSize(n, width)
+	product := new(big.Int).Mul(big.NewInt(int64(n)), big.NewInt(int64(width)))
+	good := n >= 0 && width > 0 && product.Cmp(big.NewInt(math.MaxInt32)) <= 0
+	if ok != good || (!ok && got != 0) || (ok && int64(got) != product.Int64()) {
+		t.Fatalf("checkedSize(%d, %d) = (%d,%t), expected valid=%t, product=%s", n, width, got, ok, good, product)
+	}
+}
+
+func TestCheckedSize(t *testing.T) {
+	bounds := []int{math.MinInt, -1, 0, 1, 2, 3, 4, 8, 64, 65536, math.MaxInt32, math.MaxInt}
+	for _, width := range bounds {
+		for _, n := range bounds {
+			check(t, n, width)
+		}
+		if width > 0 {
+			cut := math.MaxInt32 / width
+			for _, i := range []int{cut - 1, cut, cut + 1} {
+				check(t, i, width)
+			}
+		}
+	}
+	rnd := rand.New(rand.NewPCG(27, 5))
+	for range 10000 {
+		check(t, int(rnd.Uint64()), int(rnd.Uint64()))
+		check(t, rnd.IntN(1<<18), rnd.IntN(1<<16))
+	}
+}
+
+func FuzzCheckedSize(f *testing.F) {
+	f.Add(math.MaxInt32, 1)
+	f.Add(65536, 65536)
+	f.Add(-1, 1)
+	f.Fuzz(check)
+}
