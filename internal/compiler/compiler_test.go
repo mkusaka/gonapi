@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -211,6 +212,14 @@ func TestAllowlistErrors(t *testing.T) {
 func TestGenericRequiresAlias(t *testing.T) {
 	_, err := fixture(t, "type Box[T any] struct{Value T}\n//napi:export\nfunc F(x Box[int32]){}")
 	if err == nil || !strings.Contains(err.Error(), "unsupported binding type") {
+		t.Fatal(err)
+	}
+}
+
+func TestCancelledLoad(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := LoadWithContext(ctx, ".", Options{}); err != context.Canceled {
 		t.Fatal(err)
 	}
 }

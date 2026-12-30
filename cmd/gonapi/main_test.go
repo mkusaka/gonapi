@@ -42,3 +42,42 @@ func TestBadFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestListFlags(t *testing.T) {
+	t.Chdir(t.TempDir())
+	names, err := splitList("include", " TrimSpace, HasPrefix ")
+	if err != nil || len(names) != 2 || names[0] != "TrimSpace" || names[1] != "HasPrefix" {
+		t.Fatalf("invalid parsed functions %v %v", names, err)
+	}
+	for _, args := range [][]string{
+		{"test", "-all"},
+		{"dev", "-all"},
+		{"explain", "-target", "linux-x64,darwin-arm64"},
+		{"pack", "-target", "linux-x64,"},
+		{"build", "-include", "foo,,bar"},
+		{"gen", "-tags", "a, "},
+	} {
+		if err := run(t.Context(), args); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+}
+
+func TestCustomTags(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := run(t.Context(), []string{"new", "sample"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("sample")
+	const tagged = "//go:build custom\n\npackage addon\n\n//napi:export\nfunc Tagged() {}\n"
+	if err := os.WriteFile("tagged.go", []byte(tagged), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), []string{"gen", "-offline", "-compiler", "system", "-tags", "custom", "-include", "Tagged"}); err != nil {
+		t.Fatal(err)
+	}
+	dts, err := os.ReadFile("dist/index.d.ts")
+	if err != nil || string(dts) != "export declare function tagged(): void;\n" {
+		t.Fatalf("unexpected declarations %q %v", dts, err)
+	}
+}

@@ -101,7 +101,6 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("only Node-API 8 is supported")
 	}
 	var o build.Options
-	o.Tags = cfg.Build.Tags
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	flags.StringVar(&o.Source, "source", or(cfg.Package.Source, "."), "Go module or package directory")
 	flags.StringVar(&o.Import, "import", cfg.Package.Import, "import path from the source module")
@@ -117,6 +116,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	flags.StringVar(&o.Out, "out", out, "dedicated output directory")
 	target := flags.String("target", "", "target ID, or comma-separated targets for pack")
+	tags := flags.String("tags", strings.Join(cfg.Build.Tags, ","), "comma-separated Go build tags")
 	include := flags.String("include", strings.Join(cfg.Exports.Include, ","), "Go declarations to expose")
 	all := flags.Bool("all", false, "package every configured target")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -128,10 +128,20 @@ func run(ctx context.Context, args []string) error {
 	if cmd == "clean" {
 		return build.Clean(o.Out)
 	}
-	if *include != "" {
-		o.Include = strings.Split(*include, ",")
+	if *all && cmd != "build" && cmd != "pack" && cmd != "gen" {
+		return fmt.Errorf("%s requires one target", cmd)
 	}
-	ids := strings.Split(*target, ",")
+	var err error
+	if o.Tags, err = splitList("tags", *tags); err != nil {
+		return err
+	}
+	if o.Include, err = splitList("include", *include); err != nil {
+		return err
+	}
+	ids := []string{toolchain.Host()}
+	if *target != "" {
+		ids = strings.Split(*target, ",")
+	}
 	if *all || cmd == "pack" && *target == "" {
 		if *target != "" {
 			return errors.New("choose -target or -all")
@@ -145,6 +155,9 @@ func run(ctx context.Context, args []string) error {
 	targets := []toolchain.Target{}
 	seen := map[string]bool{}
 	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return errors.New("empty target")
+		}
 		t, err := toolchain.Parse(strings.TrimSpace(id))
 		if err != nil {
 			return err
@@ -154,6 +167,9 @@ func run(ctx context.Context, args []string) error {
 		}
 		seen[t.ID] = true
 		targets = append(targets, t)
+	}
+	if len(targets) > 1 && cmd != "pack" && !*all {
+		return errors.New("multiple targets require pack or -all")
 	}
 	if cmd == "explain" {
 		p, _, err := o.Load(ctx, targets[0])
@@ -168,7 +184,20 @@ func run(ctx context.Context, args []string) error {
 		return watch(ctx, o.Source, buildNow)
 	}
 	if cmd == "test" {
-		c := exec.CommandContext(ctx, "go", "test", "./...")
+		t := targets[0]
+		if t.OS != runtime.GOOS || t.Arch != runtime.GOARCH {
+			return errors.New("test requires the host target")
+		}
+		env, err := o.Env(ctx, t)
+		if err != nil {
+			return err
+		}
+		args := []string{"test"}
+		if len(o.Tags) > 0 {
+			args = append(args, "-tags="+strings.Join(o.Tags, ","))
+		}
+		c := exec.CommandContext(ctx, "go", append(args, "./...")...)
+		c.Env = append(os.Environ(), env...)
 		c.Dir = o.Source
 		c.Stdout = os.Stdout
 		c.Stderr = os.Stderr
@@ -186,6 +215,20 @@ func run(ctx context.Context, args []string) error {
 		return c.Run()
 	}
 	return nil
+}
+
+func splitList(flag, value string) ([]string, error) {
+	if value == "" {
+		return nil, nil
+	}
+	parts := strings.Split(value, ",")
+	for i, s := range parts {
+		parts[i] = strings.TrimSpace(s)
+		if parts[i] == "" {
+			return nil, fmt.Errorf("empty entry in -%s", flag)
+		}
+	}
+	return parts, nil
 }
 
 func or(s, d string) string {

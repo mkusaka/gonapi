@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -27,10 +28,14 @@ type Options struct {
 
 func Load(dir string) (*Package, error) { return LoadWith(dir, Options{}) }
 
-// LoadWith asks Go to select files and resolve types using the same build tags,
+func LoadWith(dir string, opts Options) (*Package, error) {
+	return LoadWithContext(context.Background(), dir, opts)
+}
+
+// LoadWithContext asks Go to select files and resolve types using the same build tags,
 // platform and module graph as the native build. Read the root export data too:
 // type checking it a second time would require reimplementing cgo and //go:embed.
-func LoadWith(dir string, opts Options) (*Package, error) {
+func LoadWithContext(ctx context.Context, dir string, opts Options) (*Package, error) {
 	path := opts.ImportPath
 	if path == "" {
 		path = "."
@@ -40,10 +45,13 @@ func LoadWith(dir string, opts Options) (*Package, error) {
 		args = append(args, "-tags="+strings.Join(opts.Tags, ","))
 	}
 	args = append(args, "--", path)
-	cmd := exec.Command("go", args...)
+	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), opts.Env...)
 	data, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		if e, ok := err.(*exec.ExitError); ok {
 			return nil, fmt.Errorf("load Go package: %s", strings.TrimSpace(string(e.Stderr)))
