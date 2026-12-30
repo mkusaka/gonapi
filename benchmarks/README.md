@@ -57,3 +57,27 @@ sample sizes before treating the differences as a reliable advantage.
 The fixture does not establish a general ranking against napi-rs or measure
 production application speed. See the [async measurements](async.md) for a
 separate scheduling benchmark.
+
+## Repeat under a different host load
+
+A second five-process sample used the same Linux x64 binaries and benchmark
+script during the continuous lifecycle exercise, after the heavy cross builds
+finished. This sample is also subject to contention.
+
+| Operation | gonapi ns | napi-go ns | Ratio of medians |
+| --- | ---: | ---: | ---: |
+| No-op | 181 | 226 | 1.25 |
+| Two numbers | 244 | 364 | 1.49 |
+| String 16 B | 501 | 704 | 1.41 |
+| String 1 KiB | 1,802 | 3,218 | 1.79 |
+| String 64 KiB | 102,726 | 130,986 | 1.28 |
+| Owned input 64 KiB | 180,237 | 126,292 | 0.70 |
+| Borrowed input 64 KiB | 15,124 | 13,339 | 0.88 |
+| Five-field input | 1,495 | 4,858 | 3.25 |
+| Five-field result | 1,761 | 5,455 | 3.10 |
+
+Both byte cases favored napi-go in the repeat. Across the ten individual
+processes each byte case favored gonapi five times. This makes a general
+Buffer speedup claim unjustified. Separate input allocation, Node buffer
+allocation and result copy costs on an isolated machine before selecting
+further fast paths. Preserve the ownership guarantees in the process.
