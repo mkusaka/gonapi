@@ -81,3 +81,26 @@ processes each byte case favored gonapi five times. This makes a general
 Buffer speedup claim unjustified. Separate input allocation, Node buffer
 allocation and result copy costs on an isolated machine before selecting
 further fast paths. Preserve the ownership guarantees in the process.
+
+## Hosted runner
+
+The [Linux x64 CI run](https://github.com/mkusaka/gonapi/actions/runs/52786967394/job/163390066465)
+used Node 24.22.3 on an AMD EPYC 9V74. The table gives one process's
+nine-batch median per implementation. Treat these as a separate observation
+from the two local series above.
+
+| Operation | gonapi ns | napi-go ns | Ratio |
+| --- | ---: | ---: | ---: |
+| No-op | 78 | 95 | 1.22 |
+| Two numbers | 92 | 121 | 1.32 |
+| String 16 B | 149 | 176 | 1.18 |
+| String 1 KiB | 484 | 827 | 1.71 |
+| String 64 KiB | 15,364 | 23,628 | 1.54 |
+| Owned input 64 KiB | 11,716 | 12,402 | 1.06 |
+| Borrowed input 64 KiB | 5,631 | 6,369 | 1.13 |
+| Five-field input | 795 | 1,935 | 2.43 |
+| Five-field result | 625 | 2,072 | 3.32 |
+
+All nine medians favored gonapi on this runner. Only four of nine paired
+owned-input batches favored gonapi, reinforcing the need for a separate
+Buffer performance investigation.

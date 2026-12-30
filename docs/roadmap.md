@@ -13,7 +13,7 @@ requirements. A managed compiler handles the common cross-build path.
 | P3 · Conversion | Checked numeric ranges, strings, bytes, typed views, records, arrays, maps, optional fields and concrete generic aliases | [Benchmark](../benchmarks/README.md) and generated-input tests. Record paths consistently improved in the sample. String and byte rankings vary by run. |
 | P4 · Tooling | Scaffolding, configuration, diagnostics, source generation, build, watch, tests, toolchain manager and packaging | Six local CLI and example scenarios passed, including a fresh project with spaces in the name and protection for edited output. |
 | P5 · Lifecycle | Per-environment dispatch, bounded queues, class handles, cancellation and cleanup | Basic and advanced suites each passed eight tests on Node 24 Linux x64. Capacity test covers rejection at 4,096 outstanding calls and recovery. |
-| P6 · Distribution | Single package and per-platform npm packages with typed ESM and CJS consumers | Linux x64 offline installation passed. Check the runtime matrix below before claiming support. |
+| P6 · Distribution | Single package and per-platform npm packages with typed ESM and CJS consumers | All four target hosts passed offline installation and runtime verification. P6 complete on revision `b055d53`. |
 | P7 · Hardening | Property tests, fuzzing, mutation testing, Gobra, workload and memory checks | The full count profile passed on Linux x64. Continuous 24-hour qualification is outstanding. See [verification](../verification/README.md). |
 | P8 · Stable release | Compatibility policy, release rehearsal, issue handling and upgrade guidance | [Release review](release.md) requires a passing matrix, continuous soak evidence, two independent builds, and approval for distribution. No public release is implied by a commit. |
 
@@ -22,14 +22,14 @@ requirements. A managed compiler handles the common cross-build path.
 Each target requires an actual package installation and invocation. Binary
 format inspection alone never qualifies a host. The CI job exercises the
 loader, offline tarball installation, strict declarations, Worker teardown
-and native results. Linux x64 also runs Node 22 and 26.
+and native results. See [Native CI](https://github.com/mkusaka/gonapi/actions/runs/52786967394) for the jobs on revision `b055d53`.
 
 | Target | Runtime evidence |
 | --- | --- |
-| Linux x64, glibc | Node 24.24.0 locally. The single package, split package and separate source copy produced identical native binaries using the same local toolchain and Go cache. |
-| Linux arm64, glibc | Node 24 passed on the earlier [CI revision](https://github.com/mkusaka/gonapi/actions/runs/52783730374). Recheck after runtime changes. |
-| macOS arm64 | Awaiting host execution. |
-| Windows x64 | Awaiting host execution. |
+| Linux x64, glibc | Node 22, 24 and 26 passed in CI. Node 24.24.0 also passed locally. The single package, split package and separate source copy produced identical native binaries using the same local toolchain and Go cache. |
+| Linux arm64, glibc | Node 24 passed in CI. |
+| macOS arm64 | Node 24 passed in CI. |
+| Windows x64 | Node 24 passed in CI. |
 
 The managed Zig build produced all four Node-API modules. Header, target
 architecture, package name, platform metadata and entry point name checks
@@ -61,7 +61,7 @@ raised by a package that was present but failed to initialize.
   thirty seconds. Preserve timeout and memory failures as test failures.
 - Gobra checks identifier classification, byte-count bounds and aligned
   arena advancement. It does not verify the whole runtime, C allocation,
-  garbage collection or JavaScript concurrency. The [proof job](https://github.com/mkusaka/gonapi/actions/runs/52785251089/job/163384205508) passed. All 14 targeted mutations
+  garbage collection or JavaScript concurrency. The [proof job](https://github.com/mkusaka/gonapi/actions/runs/52786967394/job/163390066290) passed. All 14 targeted mutations
   were detected. This is a count of selected mutants, not a coverage claim.
 
 ## Lifecycle results
@@ -77,8 +77,8 @@ The result does not rule out slow leaks.
 
 ## Outstanding work for stable distribution
 
-1. Recheck all native jobs on the same release revision and exercise realistic
-   consumer lockfiles and platform fallbacks.
+1. Re-run all native jobs for any source change after the verified revision.
+   Preserve lockfile repair and missing-platform tests.
 2. Repeat the full stress profile in a continuous 24-hour run, inspect
    memory trends and repeat benchmarks on a quiet host.
 3. Review the exported API, packaging and licensing. Compare artifacts from
@@ -93,8 +93,8 @@ declarations 24.19.5 on Linux x64. The managed cross compiler was Zig
 0.14.1. The references above distinguish local results from GitHub Actions.
 A queued or cancelled job provides no positive platform evidence.
 
-The [hosted lifecycle run](https://github.com/mkusaka/gonapi/actions/runs/52785251039)
-also passed the count profile on the pre-normalization revision, with peak
-sampled RSS growth of 44.60 MiB. The Windows DLL still has a documented
+The [hosted lifecycle run](https://github.com/mkusaka/gonapi/actions/runs/52786967426)
+also passed the count profile on revision `b055d53` in 13.507 seconds, with peak
+sampled RSS growth of 44.61 MiB. The Windows DLL still has a documented
 [metadata difference](design.md) across fresh cross builds. A continuous
 24-hour qualification has yet to be performed.
