@@ -19,7 +19,7 @@ typedef struct frame {
   slot *args;
   slot out;
   uintptr_t receiver, state, token;
-  void *promise, *owner;
+  void *owner;
   void *env, *direct; // Only synchronous frames may hold JavaScript values.
   struct frame *next;
   char *error;

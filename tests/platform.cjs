@@ -14,7 +14,7 @@ const npm = (...args) => run('npm', [...args, '--offline', '--ignore-scripts', '
 
 function packed(folder, expected) {
   const [pkg] = JSON.parse(npm('pack', join(output, folder), '--json'))
-  assert.deepEqual(pkg.files.map(file => file.path).sort(), expected.slice().sort())
+  assert.deepEqual(pkg.files.map(file => file.path).sort(), [...expected, 'THIRD-PARTY-NOTICES.txt'].sort())
   return pkg.filename
 }
 

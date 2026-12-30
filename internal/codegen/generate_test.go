@@ -142,3 +142,25 @@ func TestAllWindowsAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestAsyncShutdownOwnsReferences(t *testing.T) {
+	p := &compiler.Package{
+		Path:  "example.org/work",
+		Funcs: []compiler.Func{{GoName: "Work", JSName: "work", Async: true, Result: compiler.Type{Kind: "void"}}},
+	}
+	files, err := Generate(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := string(files["binding.c"])
+	// Node-API deferreds can only be disposed by executing JS, which is
+	// forbidden when terminating a Worker. Track deletable references instead.
+	if strings.Contains(code, "napi_create_promise(") {
+		t.Fatal("async callbacks must not retain unclosable deferreds")
+	}
+	for _, symbol := range []string{"napi_create_reference(", "napi_delete_reference(", "napi_add_env_cleanup_hook("} {
+		if !strings.Contains(code, symbol) {
+			t.Errorf("missing reference lifecycle operation %s", symbol)
+		}
+	}
+}

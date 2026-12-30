@@ -3,8 +3,115 @@ typedef bool (*encode)(napi_env, const slot*, napi_value*);
 typedef struct {
   frame call;
   encode result;
-  napi_ref signal, listener;
+  pending_call *refs;
 } job;
+
+// Only the JS thread touches this list. Native work can survive Worker
+// teardown, so references have a lifetime independent of the C job.
+struct pending_call {
+  pending_call **prev;
+  pending_call *next;
+  napi_ref resolve, reject, signal, listener;
+};
+
+static void release_call(napi_env e, pending_call *r) {
+  if (!r) return;
+  if (r->prev) {
+    *r->prev = r->next;
+    if (r->next) r->next->prev = r->prev;
+  }
+  if (r->resolve) napi_delete_reference(e,r->resolve);
+  if (r->reject) napi_delete_reference(e,r->reject);
+  if (r->listener) napi_delete_reference(e,r->listener);
+  if (r->signal) napi_delete_reference(e,r->signal);
+  free(r);
+}
+static void release_refs(owner *o) {
+  // Cleanup hooks cannot execute JS. Deleting Node-API references requires
+  // no calls to user code, including Promise resolvers or abort listeners.
+  while (o->head) release_call(o->env,o->head);
+  if (o->factory) napi_delete_reference(o->env,o->factory);
+  if (o->executor) napi_delete_reference(o->env,o->executor);
+  if (o->promise) napi_delete_reference(o->env,o->promise);
+}
+
+static bool function_ref(napi_env e,napi_value v,napi_ref *out) {
+  napi_valuetype t;
+  CHECK(napi_typeof(e,v,&t));
+  REQUIRE(t==napi_function);
+  CHECK(napi_create_reference(e,v,1,out));
+  return true;
+}
+
+static napi_value executor(napi_env e,napi_callback_info info) {
+  napi_value args[2];
+  size_t n=2;
+  void *data=NULL;
+  if (napi_get_cb_info(e,info,&n,args,NULL,&data)!=napi_ok || n!=2 || !data)
+    return failure(e,"invalid Promise executor",true);
+  pending_call *r=((owner*)data)->creating;
+  if (!r || r->resolve || !function_ref(e,args[0],&r->resolve) ||
+      !function_ref(e,args[1],&r->reject))
+    return failure(e,"invalid Promise resolvers",true);
+  return NULL;
+}
+
+static bool init_promise(napi_env e,owner *o) {
+  napi_value global,ctor,factory;
+  napi_valuetype t;
+  CHECK(napi_get_global(e,&global));
+  CHECK(napi_get_named_property(e,global,"Promise",&ctor));
+  REQUIRE(function_ref(e,ctor,&o->promise));
+  CHECK(napi_get_named_property(e,ctor,"withResolvers",&factory));
+  CHECK(napi_typeof(e,factory,&t));
+  if (t==napi_function) return function_ref(e,factory,&o->factory);
+  napi_value fn;
+  CHECK(napi_create_function(e,"executor",8,executor,o,&fn));
+  CHECK(napi_create_reference(e,fn,1,&o->executor));
+  return true;
+}
+
+// napi_deferred has no public disposal operation for an environment that
+// cannot run JS anymore. Own explicitly deletable function references.
+static bool make_promise(napi_env e,owner *o,pending_call *r,napi_value *value) {
+  napi_value ctor,fn;
+  CHECK(napi_get_reference_value(e,o->promise,&ctor));
+  if (o->factory) {
+    napi_value pair,resolve,reject;
+    CHECK(napi_get_reference_value(e,o->factory,&fn));
+    CHECK(napi_call_function(e,ctor,fn,0,NULL,&pair));
+    REQUIRE(pair && record(e,pair));
+    CHECK(napi_get_named_property(e,pair,"promise",value));
+    CHECK(napi_get_named_property(e,pair,"resolve",&resolve));
+    CHECK(napi_get_named_property(e,pair,"reject",&reject));
+    REQUIRE(function_ref(e,resolve,&r->resolve));
+    REQUIRE(function_ref(e,reject,&r->reject));
+  } else {
+    // The executor may be retained by a custom constructor. Store only
+    // the long-lived owner in its callback data, never a stack address.
+    CHECK(napi_get_reference_value(e,o->executor,&fn));
+    pending_call *previous=o->creating;
+    o->creating=r;
+    napi_status status=napi_new_instance(e,ctor,1,&fn,value);
+    o->creating=previous;
+    REQUIRE(status==napi_ok && r->resolve && r->reject);
+  }
+  bool promise;
+  CHECK(napi_is_promise(e,*value,&promise));
+  REQUIRE(promise);
+  r->prev=&o->head;
+  r->next=o->head;
+  if (o->head) o->head->prev=&r->next;
+  o->head=r;
+  return true;
+}
+
+static void settle(napi_env e,napi_ref ref,napi_value value) {
+  napi_value fn,receiver;
+  if (napi_get_reference_value(e,ref,&fn)==napi_ok &&
+      napi_get_undefined(e,&receiver)==napi_ok)
+    napi_call_function(e,receiver,fn,1,&value,NULL);
+}
 
 static napi_value cancel(napi_env e, napi_callback_info info) {
   void *data;
@@ -26,21 +133,20 @@ static bool watch(napi_env e, job *j, napi_value options) {
   CHECK(napi_get_named_property(e,signal,"addEventListener",&method));
   CHECK(napi_create_string_utf8(e,"abort",5,&name));
   CHECK(napi_create_function(e,"cancel",6,cancel,(void*)j->call.token,&listener));
-  CHECK(napi_create_reference(e,signal,1,&j->signal));
-  CHECK(napi_create_reference(e,listener,1,&j->listener));
+  CHECK(napi_create_reference(e,signal,1,&j->refs->signal));
+  CHECK(napi_create_reference(e,listener,1,&j->refs->listener));
   CHECK(napi_call_function(e,signal,method,2,(napi_value[]){name,listener},NULL));
   return true;
 }
 static void unwatch(napi_env e,job *j) {
   napi_value signal,listener,fn,name;
-  if (j->signal && j->listener &&
-      napi_get_reference_value(e,j->signal,&signal)==napi_ok &&
-      napi_get_reference_value(e,j->listener,&listener)==napi_ok &&
+  if (j->refs && j->refs->signal && j->refs->listener &&
+      napi_get_reference_value(e,j->refs->signal,&signal)==napi_ok &&
+      napi_get_reference_value(e,j->refs->listener,&listener)==napi_ok &&
       napi_get_named_property(e,signal,"removeEventListener",&fn)==napi_ok &&
       napi_create_string_utf8(e,"abort",5,&name)==napi_ok)
     napi_call_function(e,signal,fn,2,(napi_value[]){name,listener},NULL);
-  if (j->listener) napi_delete_reference(e,j->listener);
-  if (j->signal) napi_delete_reference(e,j->signal);
+
 }
 
 int wake_owner(void *p) {
@@ -48,6 +154,7 @@ int wake_owner(void *p) {
 }
 static void gonapi_shutdown(void *p) {
   owner *o = p;
+  release_refs(o);
   goClose(o->state);
   o->state = 0;
   napi_release_threadsafe_function(o->events,napi_tsfn_abort);
@@ -87,7 +194,7 @@ static void deliver(napi_env e,napi_value ignored,void *context,void *data) {
     bool pending=false;
     napi_is_exception_pending(e,&pending);
     if (!pending && !f->aborted && !f->error && j->result(e,&f->out,&value))
-      napi_resolve_deferred(e,f->promise,value);
+      settle(e,j->refs->resolve,value);
     else {
       value = NULL;
       napi_is_exception_pending(e,&pending);
@@ -96,8 +203,9 @@ static void deliver(napi_env e,napi_value ignored,void *context,void *data) {
         napi_is_exception_pending(e,&pending);
         if (pending) napi_get_and_clear_last_exception(e,&value);
       }
-      if (value) napi_reject_deferred(e,f->promise,value);
+      if (value) settle(e,j->refs->reject,value);
     }
+    release_call(e,j->refs);
     if (scope) napi_close_handle_scope(e,scope);
     if (!--o->pending) napi_unref_threadsafe_function(e,o->events);
     frame *next=f->next;
@@ -109,9 +217,11 @@ static owner *new_owner(napi_env e) {
   owner *o=calloc(1,sizeof(owner));
   napi_value name;
   if (!o) return NULL;
-  if (napi_create_string_utf8(e,"gonapi",6,&name)!=napi_ok ||
+  o->env=e;
+  if (!init_promise(e,o) ||
+      napi_create_string_utf8(e,"gonapi",6,&name)!=napi_ok ||
       napi_create_threadsafe_function(e,NULL,NULL,name,0,1,o,free_owner,o,deliver,&o->events)!=napi_ok) {
-    free(o);return NULL;
+    release_refs(o); free(o);return NULL;
   }
   o->state=goOpen();
   if (napi_unref_threadsafe_function(e,o->events)!=napi_ok ||

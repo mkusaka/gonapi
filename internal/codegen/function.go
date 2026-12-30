@@ -89,10 +89,11 @@ func (g *generator) function(i int, fn compiler.Func) {
 	if fn.Async {
 		g.C("owner *o=data;f->owner=o; f->state=o->state;j->result=out%d;", out)
 		g.C("if(o->pending>=4096 || !(f->token=goStart(f))) {drop_frame(f);return failure(e,\"too many pending calls\",false);}")
+		g.C("j->refs=calloc(1,sizeof(pending_call));if(!j->refs)goto invalid;")
+		g.C("if(!make_promise(e,o,j->refs,&result))goto invalid;")
 		if options {
 			g.C("if(count>%d && !watch(e,j,args[%d]))goto invalid;", n, n)
 		}
-		g.C("napi_deferred deferred; if(napi_create_promise(e,&deferred,&result)!=napi_ok)goto invalid;f->promise=deferred;")
 		g.C("if(!o->pending && napi_ref_threadsafe_function(e,o->events)!=napi_ok)goto invalid; ++o->pending;")
 		g.C("goCall%d(f);return result;", i)
 	} else {
@@ -111,7 +112,7 @@ func (g *generator) function(i int, fn compiler.Func) {
 	if capacity > 0 || fn.Constructor || fn.Receiver != "" || fn.Async {
 		g.C("invalid:")
 		if fn.Async {
-			g.C("if(f->token)goForget(f->token);unwatch(e,j);drop_frame(f);")
+			g.C("if(f->token)goForget(f->token);unwatch(e,j);release_call(e,j->refs);drop_frame(f);")
 		} else {
 			g.C("dispose(f);")
 		}

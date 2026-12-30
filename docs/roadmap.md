@@ -98,3 +98,21 @@ also passed the count profile on revision `b055d53` in 13.507 seconds, with peak
 sampled RSS growth of 44.61 MiB. The Windows DLL still has a documented
 [metadata difference](design.md) across fresh cross builds. A continuous
 24-hour qualification has yet to be performed.
+
+## Continuous qualification attempt
+
+The first extended Linux x64 run stopped after 505 complete rounds
+(8,296.839 seconds). It had completed 505 million synchronous calls,
+50.5 million promises and 50,500 worker terminations. Peak sampled RSS
+growth reached 85.80 MiB, below the 256 MiB guard. The next round failed
+because a worker had already exited when the parent tried to terminate it.
+The failure occurred before the 24-hour gate. It is not a passing soak.
+
+The old fixture used 500 ms native waits. Under scheduling delays the work
+could finish before the parent acted. The fixture now uses waits longer
+than the whole round watchdog, checks early settlement through shared memory
+and preserves startup errors. The observed exit alone cannot identify its
+cause. The memory trend needs a separate review of pending work at teardown.
+
+See [compatibility review](compatibility.md) and [packaging review](packaging.md)
+for the preview's public surface and archive inventory.

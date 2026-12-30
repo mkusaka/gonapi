@@ -2,6 +2,7 @@
 package pack
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +12,11 @@ import (
 	"github.com/mkusaka/gonapi/internal/compiler"
 	"github.com/mkusaka/gonapi/internal/toolchain"
 )
+
+const noticeName = "THIRD-PARTY-NOTICES.txt"
+
+//go:embed THIRD-PARTY-NOTICES.txt
+var notices string
 
 // Conditional exports are evaluated in insertion order by Node and TypeScript.
 type Conditions struct {
@@ -47,7 +53,7 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 	m.Main = "index.js"
 	m.Types = "index.d.ts"
 	m.Exports = &Conditions{Types: "./index.d.ts", Import: "./index.mjs", Require: "./index.js"}
-	m.Files = []string{m.Main, "index.mjs", m.Types}
+	m.Files = []string{m.Main, "index.mjs", m.Types, noticeName}
 	js := "'use strict'\n"
 	if len(targets) == 0 {
 		js += "module.exports = require('./addon.node')\n"
@@ -73,7 +79,7 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 			esm += fmt.Sprintf("const fn%d = binding.%s\nexport { fn%d as %s }\n", i, f.JSName, i, f.JSName)
 		}
 	}
-	return map[string][]byte{"package.json": m.Manifest(), "index.d.ts": []byte(p.DTS()), "index.js": []byte(js), "index.mjs": []byte(esm)}, nil
+	return map[string][]byte{noticeName: []byte(notices), "package.json": m.Manifest(), "index.d.ts": []byte(p.DTS()), "index.js": []byte(js), "index.mjs": []byte(esm)}, nil
 }
 
 // Keep the success path to a single literal require. Only diagnose a missing
@@ -102,11 +108,15 @@ const platformFallback = `default: throw new Error('Unsupported gonapi target ' 
 `
 
 func Platform(m Meta, t toolchain.Target) Meta {
-	r := Meta{Name: m.Name + "-" + t.ID, Version: m.Version, OS: []string{t.Platform}, CPU: []string{t.CPU}, Main: "addon.node", Files: []string{"addon.node"}}
+	r := Meta{Name: m.Name + "-" + t.ID, Version: m.Version, OS: []string{t.Platform}, CPU: []string{t.CPU}, Main: "addon.node", Files: []string{"addon.node", noticeName}}
 	if t.OS == "linux" {
 		r.Libc = []string{"glibc"}
 	}
 	return r
+}
+
+func PlatformFiles(m Meta, t toolchain.Target) map[string][]byte {
+	return map[string][]byte{"package.json": Platform(m, t).Manifest(), noticeName: []byte(notices)}
 }
 
 func Write(dir string, files map[string][]byte) error {

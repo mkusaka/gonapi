@@ -119,6 +119,7 @@ jobs:
         run: |
           go run ./cmd/gonapi build -source ./examples/advanced -out ./dist-advanced
           node --expose-gc tests/advanced.cjs
+          node tests/promise.cjs
           ./node_modules/.bin/tsc --strict --noEmit --types node --target es2022 --module nodenext tests/advanced.ts
       - name: End-to-end examples
         if: matrix.os == 'ubuntu-24.04' && matrix.node == 24

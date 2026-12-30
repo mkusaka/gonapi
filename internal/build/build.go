@@ -126,7 +126,7 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 			dir := stage
 			if split {
 				dir = filepath.Join(stage, t.ID)
-				if err = pack.Write(dir, map[string][]byte{"package.json": pack.Platform(o.Meta, t).Manifest()}); err != nil {
+				if err = pack.Write(dir, pack.PlatformFiles(o.Meta, t)); err != nil {
 					return err
 				}
 			}

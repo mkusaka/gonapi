@@ -76,7 +76,7 @@ test('offline npm installation from a packed archive',()=>{
     fs.cpSync(path.resolve('dist'),path.join(tmp,'pkg'),{recursive:true})
     const [pkg]=JSON.parse(npm('pack','./pkg','--json','--ignore-scripts','--offline'))
     const names=pkg.files.map(f=>f.path).sort()
-    assert.deepEqual(names,['addon.node','index.d.ts','index.js','index.mjs','package.json'])
+    assert.deepEqual(names,['THIRD-PARTY-NOTICES.txt','addon.node','index.d.ts','index.js','index.mjs','package.json'])
     npm('install','./'+pkg.filename,'--offline','--ignore-scripts','--no-audit','--no-fund')
     run(process.execPath,['-e',"if(require('basic').add(20,22)!==42)process.exit(1)"])
   } finally {fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3})}

@@ -7,6 +7,9 @@ on:
       - 'internal/codegen/**'
       - 'examples/basic/**'
       - 'verification/stress.cjs'
+      - 'verification/stress.test.cjs'
+      - 'verification/candidate.cjs'
+      - 'verification/candidate.test.cjs'
       - '.github/workflows/soak.yml'
   schedule:
     - cron: '41 2 * * *'
@@ -42,7 +45,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: go run ./cmd/gonapi build -source ./examples/basic -out ./dist
-      - run: node --test verification/candidate.test.cjs
+      - run: node --test verification/candidate.test.cjs verification/stress.test.cjs
       - name: Exercise ten million sync calls and one million promises
         env:
           SOAK_SECONDS: ${{ inputs.seconds || '0' }}

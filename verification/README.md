@@ -68,11 +68,30 @@ node --expose-gc verification/stress.cjs --full
 
 After warmup, the full profile runs at least ten rounds of one million
 synchronous calls, 100,000 promises in batches of up to 64 and 100 worker
-terminations in groups of four with pending waits. Each round checks cancellation, a class
-instance, buffer copying and subsequent async progress. A watchdog fails
-stalled rounds. Each JSON line includes cumulative workload counts and
-post-GC process memory in bytes. The worker must signal that it queued its
-jobs before termination. It need not have started all eight waits.
+terminations in groups of four. Each round checks cancellation, a class
+instance, buffer copying and subsequent async progress. Warmup and each
+round have separate 120-second watchdogs. Each completed round records
+cumulative workload counts and post-GC process memory in bytes.
+
+Each worker calls eight five-minute waits and sends a readiness message.
+The waits exceed the round watchdog so a delayed parent should still find
+pending work. Both fulfillment and rejection handlers increment a shared
+atomic counter. After receiving readiness, the parent terminates the worker
+and requires exit code 1 and a zero counter. This checks that no settlement
+handler ran before termination. It cannot establish when each native job
+started or whether all resources were reclaimed.
+
+The run fails if a worker throws, exits before signaling, misses the
+30-second readiness deadline or settles work early. A startup failure
+retains its original diagnostic even if cleanup finds the worker already
+gone. Capture stderr separately from the JSONL and check the process exit
+status. A partial log can contain valid samples from before a failure.
+
+Run `node --test verification/stress.test.cjs` to check the driver without
+a native addon. Each case uses real worker threads and a temporary JavaScript
+fixture. The controls cover a successful teardown, startup exceptions, early
+exit, missing readiness, immediate fulfillment and immediate rejection. Only
+the missing-readiness fixture shortens the startup deadline.
 
 The default RSS growth budget is 256 MiB above the warmup sample. Override
 MAX_RSS_GROWTH_MIB to investigate a tighter limit. RSS includes allocator
@@ -80,7 +99,8 @@ retention, native memory and the Go runtime. Forcing JavaScript GC does
 not force the Go collector. Review the trend and repeat outliers before
 attributing growth to a particular component.
 
-Native lifecycle runs the full profile nightly and on main when the runtime, basic example, stress driver or workflow changes. Manual runs offer up to
+Native lifecycle runs the full profile nightly and on main when the runtime,
+basic example, stress driver or workflow changes. Manual runs offer up to
 four hours on hosted runners. For a continuous 24-hour qualification,
 use a dedicated host with no CI job time limit and a trusted revision.
 Keep the same Node process running and retain every sample.
@@ -119,3 +139,25 @@ supervisor timestamps together. A digest identifies the bytes supplied.
 The checker cannot establish authenticity, verify a clean process exit,
 detect every edit or prove that one uninterrupted process produced the
 samples. Confirm those facts independently before release.
+
+### Worker termination with unresolved promises
+
+For a focused comparison on Linux, build the basic example and run the
+following command in a fresh process.
+
+```sh
+MALLOC_ARENA_MAX=2 node --expose-gc verification/pending.cjs
+```
+
+The probe warms up with 24 Workers. Each of four phases terminates another
+96 Workers, alternating between no work and 2,048 pending native waits per
+Worker. All phases share the same main process. Compare changes during the
+two loaded phases with the adjacent controls. Running this probe on an
+idle host reduces scheduling noise.
+
+`rss` and `heapUsed` are process and JavaScript memory in bytes. On Linux
+`heapKiB` is the resident size of the process's main heap mapping from
+procfs, or null if unavailable. It excludes separate allocator mappings
+and Go heap segments. Both allocator retention and leaks can increase RSS.
+This diagnostic has no fixed pass threshold and does not replace the full
+lifecycle or continuous soak requirements.

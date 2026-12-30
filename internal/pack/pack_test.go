@@ -2,6 +2,7 @@ package pack
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -36,5 +37,20 @@ func TestInvalidPackage(t *testing.T) {
 		if m.Validate() == nil {
 			t.Fatal(m)
 		}
+	}
+}
+
+func TestNotices(t *testing.T) {
+	for _, file := range []string{"../../LICENSE", "../codegen/assets/LICENSE"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(notices, strings.TrimSpace(string(data))) {
+			t.Fatalf("update component notices for %s", file)
+		}
+	}
+	if !strings.Contains(notices, "The Go Authors") {
+		t.Fatal("missing Go notice")
 	}
 }

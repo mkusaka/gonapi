@@ -1,14 +1,15 @@
 'use strict'
 
 const assert = require('node:assert/strict')
-const { once } = require('node:events')
 const { performance } = require('node:perf_hooks')
-const { isMainThread, Worker, parentPort } = require('node:worker_threads')
+const { isMainThread, Worker, parentPort, workerData } = require('node:worker_threads')
 const addon = require('../dist')
 
 if (!isMainThread) {
-  // Notify the host only after enqueueing native jobs. Never await their results.
-  for (let i = 0; i < 8; i++) addon.wait(500).catch(() => {})
+  // Longer than the round watchdog. A busy parent cannot accidentally
+  // turn pending-work teardown into an ordinary Worker exit.
+  const mark = () => Atomics.add(workerData, 0, 1)
+  for (let i = 0; i < 8; i++) addon.wait(300_000).then(mark, mark)
   parentPort.postMessage('pending')
 } else {
   run().catch(error => {
@@ -18,13 +19,34 @@ if (!isMainThread) {
 }
 
 async function terminatePending() {
-  const worker = new Worker(__filename)
+  const settled = new Int32Array(new SharedArrayBuffer(4))
+  const worker = new Worker(__filename, { workerData: settled })
+  let timer, failure, status
   try {
-    const [ready] = await once(worker, 'message', { signal: AbortSignal.timeout(30000) })
+    const ready = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Error('Worker startup timed out')), 30_000)
+      worker.once('message', resolve)
+      worker.once('error', error => {
+        failure = error
+        reject(error)
+      })
+      worker.once('exit', code => {
+        status = code
+        reject(Error('Worker exited before readiness with status ' + code))
+      })
+    })
     assert.equal(ready, 'pending')
+  } catch (error) {
+    // Preserve the original failure if the Worker was already gone.
+    await worker.terminate().catch(() => {})
+    throw error
   } finally {
-    assert.equal(await worker.terminate(), 1, 'worker exited before termination')
+    clearTimeout(timer)
   }
+  const code = await worker.terminate()
+  if (failure) throw failure
+  assert.equal(code, 1, 'Worker exited before termination with status ' + status)
+  assert.equal(Atomics.load(settled, 0), 0, 'Work settled before termination')
 }
 
 async function exercise(syncCount, promiseCount, workerCount) {

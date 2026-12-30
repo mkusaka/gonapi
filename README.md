@@ -116,6 +116,7 @@ targets require glibc. Check each target on its own host before publishing.
 ## Development
 
 - [Architecture and trade-offs](docs/design.md)
+- [Compatibility review](docs/compatibility.md) and [package inventory](docs/packaging.md)
 - [Benchmarks](benchmarks/README.md)
 - [Verification and stress tests](verification/README.md)
 - [Contributing](CONTRIBUTING.md) and [release procedure](docs/release.md)

@@ -34,7 +34,11 @@ static bool pin_runtime(void) {
 // Generated API_DECLS retains the exact upstream prototype of every symbol.
 API_DECLS
 
+typedef struct pending_call pending_call;
 typedef struct {
+  napi_env env;
+  napi_ref promise, factory, executor;
+  pending_call *head, *creating;
   uintptr_t state;
   size_t pending;
   napi_threadsafe_function events;
