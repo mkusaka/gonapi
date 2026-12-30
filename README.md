@@ -5,6 +5,9 @@ Write an ordinary importable Go package. The compiler generates specialized
 Node-API 8 callbacks and a cgo entry point. Consumers install prebuilt npm
 packages without a Go or C compiler.
 
+[Why generate a C wrapper?](docs/wrapper.md) explains the call path, the
+purego experiment and the build-time trade-offs.
+
 **Development preview.** See the [roadmap](docs/roadmap.md) for platform
 evidence and open release checks. No WebAssembly backend is included.
 

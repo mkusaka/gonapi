@@ -1,5 +1,8 @@
 # Native binding decisions
 
+See [Why generate a C wrapper?](wrapper.md) for the decision, alternatives,
+measurements and conditions for reconsidering the backend.
+
 ## Boundary
 
 Use Go for package resolution, type analysis, generation and toolchain control. Generate specialized Node-API callbacks to move validation and conversion close to the host. Keep the application importable and generate a separate main package. Only the compiled binary and loader belong in the user-facing package.
