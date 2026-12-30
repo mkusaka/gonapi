@@ -1,0 +1,190 @@
+package codegen
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/mkusaka/gonapi/internal/compiler"
+)
+
+func (g *generator) function(i int, fn compiler.Func) {
+	n := len(fn.Params)
+	ids := make([]int, n)
+	for j, p := range fn.Params {
+		ids[j] = g.codec(p.Type)
+	}
+	result := fn.Result
+	if fn.Constructor || result.Kind == "" {
+		result = compiler.Type{Kind: "void"}
+	}
+	out := g.codec(result)
+	minArgs := n
+	if fn.Variadic {
+		minArgs--
+	}
+	options := fn.Async && !fn.Variadic
+	capacity := n
+	if options {
+		capacity++
+	}
+	g.C("static napi_value fn%d(napi_env e,napi_callback_info info){", i)
+	g.C("napi_value self=NULL, result=NULL;void *data=NULL;size_t count=%d;", capacity)
+	if fn.Variadic {
+		g.C("count=0;if(napi_get_cb_info(e,info,&count,NULL,NULL,NULL)!=napi_ok||count<%d||count>UINT32_MAX)return failure(e,\"invalid argument count\",true);", minArgs)
+	}
+	if fn.Async {
+		g.C("job *j=calloc(1,sizeof(job));if(!j)return failure(e,\"out of memory\",false);frame *f=&j->call;")
+	} else {
+		// Initialize the frame header only, without clearing the scratch arena.
+		g.C("frame local;frame *f=&local;memset(f,0,offsetof(frame,pool));")
+	}
+	if fn.Variadic {
+		g.C("napi_value *args=reserve(f,count,sizeof(napi_value));if(!args)goto invalid;")
+	} else if capacity > 0 {
+		g.C("napi_value args[%d];", capacity)
+	} else {
+		g.C("napi_value *args=NULL;")
+	}
+	if capacity > 0 || fn.Constructor || fn.Receiver != "" || fn.Async {
+		g.C("if(napi_get_cb_info(e,info,&count,args,&self,&data)!=napi_ok||count<%d)goto invalid;", minArgs)
+	}
+	if fn.Constructor {
+		g.C("napi_value target;if(napi_get_new_target(e,info,&target)!=napi_ok||!target)goto invalid;")
+	}
+	if fn.Receiver != "" {
+		g.C("void *instance=NULL;if(napi_unwrap(e,self,&instance)!=napi_ok||!instance)goto invalid;f->receiver=(uintptr_t)instance;")
+	}
+	if n > 0 {
+		g.C("f->args=reserve(f,%d,sizeof(slot));if(!f->args)goto invalid;", n)
+	}
+	for j, param := range fn.Params {
+		if fn.Variadic && j == n-1 {
+			g.C("slot *var=&f->args[%d];var->len=count-%d;var->ptr=reserve(f,var->len,sizeof(slot));if(!var->ptr)goto invalid;", j, j)
+			g.C("for(size_t k=0;k<var->len;k++)if(!in%d(e,args[k+%d],f,&((slot*)var->ptr)[k],false))goto invalid;", g.ids[param.Type.Elem.GoType()], j)
+		} else {
+			// Only the last direct view may borrow. JS property getters invoked by
+			// later arguments could otherwise detach its backing store.
+			borrow := j == n-1 && !fn.Async && (param.Type.Kind == "bytes" || param.Type.Kind == "typed")
+			g.C("if(!in%d(e,args[%d],f,&f->args[%d],%t))goto invalid;", ids[j], j, j, borrow)
+		}
+	}
+	if fn.Async {
+		g.C("owner *o=data;f->owner=o; f->state=o->state;j->result=out%d;", out)
+		g.C("if(o->pending>=4096 || !(f->token=goStart(f))) {drop_frame(f);return failure(e,\"too many pending calls\",false);}")
+		if options {
+			g.C("if(count>%d && !watch(e,j,args[%d]))goto invalid;", n, n)
+		}
+		g.C("napi_deferred deferred; if(napi_create_promise(e,&deferred,&result)!=napi_ok)goto invalid;f->promise=deferred;")
+		g.C("if(!o->pending && napi_ref_threadsafe_function(e,o->events)!=napi_ok)goto invalid; ++o->pending;")
+		g.C("goCall%d(f);return result;", i)
+	} else {
+		g.C("goCall%d(f);", i)
+		g.C("if(f->error)failure(e,f->error,false);")
+		if fn.Constructor {
+			g.C("else if(napi_wrap(e,self,(void*)f->receiver,release_handle,NULL,NULL)==napi_ok)result=self;else{goRelease(f->receiver);failure(e,\"cannot wrap instance\",false);}")
+		} else {
+			g.C("else if(!out%d(e,&f->out,&result))result=failure(e,\"invalid Go result\",false);", out)
+		}
+		g.C("dispose(f);return result;")
+	}
+	if capacity > 0 || fn.Constructor || fn.Receiver != "" || fn.Async {
+		g.C("invalid:")
+		if fn.Async {
+			g.C("if(f->token)goForget(f->token);unwatch(e,j);drop_frame(f);")
+		} else {
+			g.C("dispose(f);")
+		}
+		g.C("return failure(e,%s,true);", literal(fn.JSName+": invalid argument or receiver"))
+	}
+	g.C("}")
+	g.Go("//export goCall%d\nfunc goCall%d(f *C.frame){", i, i)
+	target := "target"
+	if fn.Receiver != "" {
+		g.Go("obj:=cgo.Handle(f.receiver).Value().(*instance[target.%s])", fn.Receiver)
+		target = "obj.value"
+	}
+	args := []string{}
+	if fn.Async {
+		g.Go("launch(f,func(ctx context.Context){")
+		args = append(args, "ctx")
+	} else {
+		g.Go("defer recoverCall(f)")
+	}
+	if fn.Receiver != "" {
+		g.Go("if !obj.mu.TryLock(){fail(f,\"instance is busy\");return};defer obj.mu.Unlock()")
+	}
+	if n > 0 {
+		g.Go("a:=unsafe.Slice(f.args,%d)", n)
+	}
+	for j, param := range fn.Params {
+		borrow := !fn.Async && j == n-1 && param.Type.Kind == "typed" && !fn.Variadic
+		// Nested typed inputs are private copies. Ordinary []byte always has
+		// independent Go storage, even when C temporarily reads a direct view.
+		args = append(args, fmt.Sprintf("decode%d(&a[%d],%t)", ids[j], j, borrow))
+	}
+	lhs := []string{}
+	if result.Kind != "void" || fn.Constructor {
+		lhs = append(lhs, "value")
+	}
+	if fn.Throws {
+		lhs = append(lhs, "err")
+	}
+	assign := ""
+	if len(lhs) > 0 {
+		assign = strings.Join(lhs, ",") + ":="
+	}
+	params := strings.Join(args, ",")
+	if fn.Variadic {
+		params += "..."
+	}
+	g.Go("%s%s.%s(%s)", assign, target, fn.GoName, params)
+	if fn.Throws {
+		g.Go("if err!=nil{fail(f,err.Error());return}")
+	}
+	if fn.Constructor {
+		g.Go("if value==nil{fail(f,\"nil constructor result\");return};f.receiver=C.uintptr_t(cgo.NewHandle(&instance[target.%s]{value:value}))", fn.JSName)
+	} else if result.Kind != "void" {
+		g.Go("encode%d(f,&f.out,value)", out)
+	}
+	if fn.Async {
+		g.Go("})")
+	}
+	g.Go("}")
+}
+
+func (g *generator) register(p *compiler.Package) {
+	g.C("NAPI_MODULE_INIT(){napi_env e=env;if(!load_api())return NULL;")
+	async := false
+	for _, f := range p.Funcs {
+		async = async || f.Async
+	}
+	if async {
+		g.C("owner *o=new_owner(e);if(!o)return failure(e,\"initialization failed\",false);")
+	} else {
+		g.C("owner *o=NULL;")
+	}
+	for i, f := range p.Funcs {
+		if f.Receiver != "" {
+			continue
+		}
+		g.C("{napi_value value;")
+		if f.Constructor {
+			var methods []string
+			for j, m := range p.Funcs {
+				if m.Receiver == f.JSName {
+					methods = append(methods, fmt.Sprintf("{.utf8name=%s,.method=fn%d,.attributes=napi_default_method,.data=o}", literal(m.JSName), j))
+				}
+			}
+			desc := "NULL"
+			if len(methods) > 0 {
+				g.C("napi_property_descriptor methods[]={%s};", strings.Join(methods, ","))
+				desc = "methods"
+			}
+			g.C("if(napi_define_class(e,%s,NAPI_AUTO_LENGTH,fn%d,o,%d,%s,&value)!=napi_ok)return failure(e,\"class definition failed\",false);", literal(f.JSName), i, len(methods), desc)
+		} else {
+			g.C("if(napi_create_function(e,%s,NAPI_AUTO_LENGTH,fn%d,o,&value)!=napi_ok)return failure(e,\"function creation failed\",false);", literal(f.JSName), i)
+		}
+		g.C("if(napi_set_named_property(e,exports,%s,value)!=napi_ok)return failure(e,\"export failed\",false);}", literal(f.JSName))
+	}
+	g.C("return exports;}")
+}

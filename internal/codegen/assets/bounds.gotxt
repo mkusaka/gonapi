@@ -1,0 +1,22 @@
+// checkedSize bounds allocations by the maximum signed 32-bit byte count.
+/*@
+ensures valid == (n >= 0 && width > 0 && n * width <= 2147483647)
+ensures valid ==> (size == n * width && 0 <= size && size <= 2147483647)
+ensures !valid ==> size == 0
+decreases
+@*/
+func checkedSize(n int, width int) (size int, valid bool) {
+	if n < 0 || width <= 0 {
+		return 0, false
+	}
+	if n == 0 {
+		return 0, true
+	}
+	if n > 2147483647 || width > 2147483647 {
+		return 0, false
+	}
+	if n*width > 2147483647 {
+		return 0, false
+	}
+	return n * width, true
+}

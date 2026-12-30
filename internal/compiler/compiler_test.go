@@ -121,3 +121,13 @@ func BenchmarkDTS(b *testing.B) {
 		p.DTS()
 	}
 }
+
+func TestShadowedBuiltins(t *testing.T) {
+	p, err := fixture(t, "type Record struct{Index map[string]int}\n//napi:export\nfunc Row() Record{return Record{}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.DTS(), "index: globalThis.Record<string, number>;") {
+		t.Fatal(p.DTS())
+	}
+}

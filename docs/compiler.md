@@ -1,0 +1,47 @@
+# Compiler contract
+
+## Input
+
+The source must be an importable package. Its ordinary Go build, including platform filters and build tags, determines the binding surface. The frontend calls `go list -deps -export`, parses only the selected root source files for annotations, and reads Go's compiled type information with `go/importer`. This accepts source that uses cgo internally and avoids type checking the same dependency graph twice. The CLI and the Go executable should use matching compiler versions.
+
+The frontend normalizes declarations into a package IR shared by the native binding generator and the TypeScript emitter. Fields preserve declaration order. Exported functions are visited in filename order and then source order. The IR contains module import paths but does not include build directories.
+
+## Export rules
+
+Put an annotation on the declaration's Go doc comment. The `//gonapi:` prefix is also recognized. Only exported, non-generic Go functions are eligible.
+
+| Annotation | Effect |
+| --- | --- |
+| `//napi:export` | Export a package function. `FetchURL` becomes `fetchURL`, `URLForID` becomes `urlForID`. |
+| `//napi:export name=parse` | Select an explicit JavaScript identifier. |
+| `//napi:class` | Give an exported struct a JavaScript class identity. Its fields stay private. |
+| `//napi:constructor` | Supply the one synchronous function returning `*Class` or `(*Class, error)`. |
+| `//napi:method` | Bind a method on an annotated class. Supports `name=` like package functions. |
+
+An explicit nonempty include list instead selects only the named Go package functions. No source annotations are required in that mode. Unknown or duplicate entries are errors.
+
+Use ASCII identifiers for JS exports, with a letter, underscore or dollar sign at the start. Use `name=` when a Go name would be reserved in JavaScript. The compiler diagnoses collisions after conversion. Struct properties can contain printable Unicode and punctuation. A `napi` field tag overrides the `json` tag. Use `-` to skip a field. Fields marked `optional`, `omitempty` or `omitzero` may be absent on input. The native encoder always writes them on output. Embedded fields use their declared name without flattening.
+
+## Signature rules
+
+| Go type | JS or TypeScript representation |
+| --- | --- |
+| `bool`, `string`, `float32`, `float64` | `boolean`, `string`, `number`, `number` |
+| Signed and unsigned integers up to 32 bits | `number`, checked against the Go range |
+| `int`, `uint` | Safe integer `number`, unsigned values must also be nonnegative |
+| `int64`, `uint64` | `bigint` |
+| `[]byte` | `Uint8Array` input, Node Buffer result |
+| `napi.BufferView`, named napi typed arrays | `Uint8Array` or the corresponding JS typed array |
+| `*T` | `T \| null` |
+| `[]T`, `[N]T` | Array with length checked at runtime for fixed arrays |
+| `map[string]T` | Object with string keys |
+| Exported local record | TypeScript interface with one field per selected Go field |
+| `...T` | Rest parameter, including `...byte` as separate numbers |
+
+Each function may return at most one value followed by an optional built-in `error`. A first `context.Context` parameter is implicit and changes the return type to a Promise. Non-variadic asynchronous functions accept a trailing optional options object with an AbortSignal.
+
+Go type aliases resolve to their target. Unsupported declarations fail before wrapper generation. Examples include generic functions, recursive structs, arbitrary interfaces, non-string map keys, and class values passed as ordinary parameters or results. Class instances can only be created by the constructor and used as method receivers.
+
+## Checks
+
+Run `go test ./internal/compiler` for IR, declaration, directive and property tests. Fuzz targets are `FuzzName` and `FuzzDirective`. To check the generated declarations against the basic example, install TypeScript and Node types as development dependencies, build the example, then run `bash tests/types.sh dist`.
