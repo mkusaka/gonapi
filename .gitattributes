@@ -1,0 +1,4 @@
+# Embedded templates and fixture comparisons must be identical across hosts.
+* text=auto eol=lf
+*.node binary
+*.tgz binary

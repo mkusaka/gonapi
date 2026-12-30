@@ -22,7 +22,13 @@ func asset(name string) string {
 	if err != nil {
 		panic(err)
 	}
-	return string(b)
+	return normalizeAsset(string(b))
+}
+
+// The embedded checkout may have CRLF endings on Windows. Template markers
+// and generated headers must be identical across checkout configurations.
+func normalizeAsset(s string) string {
+	return strings.ReplaceAll(s, "\r\n", "\n")
 }
 
 type generator struct {

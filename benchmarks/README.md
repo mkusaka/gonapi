@@ -29,3 +29,31 @@ would charge only one implementation for an extra copy. Strings are ASCII
 identity calls, including the opportunity to reuse an unchanged string.
 This is a boundary microbenchmark. Transforms, large nested structures,
 asynchronous work and real applications require separate measurements.
+
+## Development measurements
+
+The implementation in `3b139a6` was sampled on Linux x64, Node 24.24.0,
+Go 1.27.5, Intel Xeon Platinum 8573C, with the system C compiler. Five fresh
+Node processes ran on a shared host with concurrent builds. These are
+diagnostic results. The last column gives the minimum and maximum within-run
+ratios. It is not a confidence interval.
+
+| Operation | gonapi ns | napi-go ns | Ratio of medians | Run range |
+| --- | ---: | ---: | ---: | ---: |
+| No-op | 348 | 660 | 1.90 | 1.37–2.25 |
+| Two numbers | 466 | 804 | 1.73 | 1.06–1.73 |
+| String 16 B | 1,921 | 1,976 | 1.03 | 1.00–1.46 |
+| String 1 KiB | 2,129 | 5,554 | 2.61 | 0.65–3.77 |
+| String 64 KiB | 256,588 | 482,057 | 1.88 | 0.96–1.94 |
+| Owned input 64 KiB | 271,786 | 327,347 | 1.20 | 0.60–1.59 |
+| Borrowed input 64 KiB | 21,861 | 48,972 | 2.24 | 0.43–9.11 |
+| Five-field input | 4,578 | 9,141 | 2.00 | 1.57–3.40 |
+| Five-field result | 3,205 | 11,350 | 3.54 | 1.87–4.39 |
+
+Record conversion, no-op and two-number calls favored gonapi in all five
+runs. The string and byte results changed order across runs. Borrowed inputs
+were especially noisy. Repeat these cases on a quiet machine with larger
+sample sizes before treating the differences as a reliable advantage.
+The fixture does not establish a general ranking against napi-rs or measure
+production application speed. See the [async measurements](async.md) for a
+separate scheduling benchmark.

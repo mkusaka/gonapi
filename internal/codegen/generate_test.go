@@ -119,3 +119,26 @@ func TestLiteralIsNotABISymbol(t *testing.T) {
 		t.Fatal("property name would generate a spurious ABI dependency")
 	}
 }
+
+func TestWindowsBridgeTemplate(t *testing.T) {
+	lf := asset("bridge.inc")
+	windows := strings.ReplaceAll(lf, "\n", "\r\n")
+	got := dynamic(normalizeAsset(windows))
+	if got != dynamic(lf) || !strings.Contains(got, "static bool load_api(void)") {
+		t.Fatal("Windows checkout did not produce the same Node-API resolver")
+	}
+}
+
+func TestAllWindowsAssets(t *testing.T) {
+	entries, err := files.ReadDir("assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		lf := asset(entry.Name())
+		windows := strings.ReplaceAll(lf, "\n", "\r\n")
+		if strings.Contains(lf, "\r\n") || normalizeAsset(windows) != lf {
+			t.Errorf("line endings differ for %s", entry.Name())
+		}
+	}
+}

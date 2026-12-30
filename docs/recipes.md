@@ -157,3 +157,36 @@ node --expose-gc tests/advanced.cjs
 The [consumer](../tests/advanced.ts) checks nested records, nullable fields,
 typed arrays, BigInt, variadic arguments and asynchronous instance methods.
 Its negative cases fail the build if an invalid call becomes accepted.
+
+## Recover a missing platform package
+
+The loader expects a platform-specific dependency, for example
+`@example/addon-linux-x64-gnu` for `@example/addon` on Linux x64 with glibc.
+Its npm dependency is optional so other platforms can skip it. A matching
+binary is required at runtime.
+
+When the loader reports `MODULE_NOT_FOUND` and names that dependency, check
+that its version matches the loader and that its archive contains
+`addon.node`. Inspect your install flags and lockfile. If the dependency
+is already locked and available, reinstall from a clean project checkout.
+
+```sh
+npm ci --include=optional
+```
+
+`npm ci` replaces the project's installed dependencies. If the lockfile lacks
+the required platform entry, regenerate and review it with optional
+dependencies enabled before retrying. An offline installation needs the
+matching archives in its cache or local package sources.
+
+In a Linux x64 check with Node 24.24.0 and npm 11.21.3, both the plain
+`basic` package and scoped `@example/addon@1.0.0-rc.1` worked with CommonJS
+and ESM. Omitting optional dependencies or removing the installed
+`addon.node` caused both loaders to fail. A clean installation from a v3
+lockfile containing the local tarballs restored both packages. This
+exercise used offline archives and did not test registry publication.
+
+The generated diagnostic omits local paths. Node itself can print paths
+in stack traces and other errors. Redact those before sharing logs.
+A resolved module's own initialization errors retain their original
+messages, including a nested `MODULE_NOT_FOUND`.

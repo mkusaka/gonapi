@@ -18,6 +18,20 @@ function packed(folder, expected) {
   return pkg.filename
 }
 
+function expectFailure(name, expected) {
+  for (const mode of ['commonjs', 'module']) {
+    const load = mode === 'module' ? 'await import' : 'require'
+    run(process.execPath, ['--input-type=' + mode, '-e', `
+      try {
+        ${load}(${name})
+        process.exitCode = 1
+      } catch (error) {
+        if (error.code !== 'MODULE_NOT_FOUND' || error.message !== ${JSON.stringify(expected)}) process.exitCode = 1
+      }
+    `])
+  }
+}
+
 try {
   const main = json(join(output, 'main', 'package.json'))
   const platform = json(join(output, target, 'package.json'))
@@ -29,8 +43,20 @@ try {
   writeFileSync(join(cwd, 'package.json'), '{"private":true}')
   const root = packed('main', ['package.json', 'index.js', 'index.mjs', 'index.d.ts'])
   const native = packed(target, ['package.json', 'addon.node'])
-  npm('install', '--no-package-lock', './' + native, './' + root)
   const name = JSON.stringify(main.name)
+  const diagnostic = 'Missing native package or binary for ' + platform.name + '. Reinstall with optional dependencies enabled.'
+  npm('install', '--omit=optional', './' + root)
+  expectFailure(name, diagnostic)
+
+  // Model a registry-provided optional package with an offline tarball.
+  npm('install', '--save-optional', './' + native)
+  const dir = join(cwd, 'node_modules', platform.name)
+  rmSync(join(dir, 'addon.node'))
+  expectFailure(name, diagnostic)
+  writeFileSync(join(dir, 'package.json'), '{"main":"index.js"}')
+  writeFileSync(join(dir, 'index.js'), "throw Object.assign(Error('application failure'), {code:'MODULE_NOT_FOUND'})")
+  expectFailure(name, 'application failure')
+  npm('ci', '--include=optional')
   const checks = `
     if (add(4, 5) !== 9 || new Counter().increment() !== 1) throw Error('runtime mismatch')
     if (await doubleAsync(4) !== 8) throw Error('async mismatch')

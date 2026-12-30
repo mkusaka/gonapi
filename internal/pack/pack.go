@@ -65,7 +65,7 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 			m.Optional[name] = m.Version
 			js += fmt.Sprintf("case %q: module.exports = require(%q); break\n", t.ID, name)
 		}
-		js += "default: throw new Error('Unsupported gonapi target ' + id)\n}\n} catch (error) {\n  if (process.platform === 'linux' && process.report?.getReport && !process.report.getReport().header.glibcVersionRuntime) throw new Error('gonapi requires glibc on Linux', { cause: error })\n  throw error\n}\n"
+		js += fmt.Sprintf(platformFallback, m.Name+"-")
 	}
 	esm := "import binding from './index.js'\nexport default binding\n"
 	for i, f := range p.Funcs {
@@ -75,6 +75,31 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 	}
 	return map[string][]byte{"package.json": m.Manifest(), "index.d.ts": []byte(p.DTS()), "index.js": []byte(js), "index.mjs": []byte(esm)}, nil
 }
+
+// Keep the success path to a single literal require. Only diagnose a missing
+// platform dependency when resolution itself fails. A successfully resolved
+// module may raise MODULE_NOT_FOUND during its own initialization.
+const platformFallback = `default: throw new Error('Unsupported gonapi target ' + id)
+}
+} catch (error) {
+  if (error?.code === 'MODULE_NOT_FOUND') {
+    const name = %q + id
+    try {
+      require.resolve(name)
+    } catch (resolution) {
+      if (resolution?.code === 'MODULE_NOT_FOUND') {
+        const missing = new Error('Missing native package or binary for ' + name + '. Reinstall with optional dependencies enabled.')
+        missing.code = 'MODULE_NOT_FOUND'
+        throw missing
+      }
+    }
+  }
+  if (error?.code === 'ERR_DLOPEN_FAILED' && process.platform === 'linux' && process.report?.getReport && !process.report.getReport().header.glibcVersionRuntime) {
+    throw new Error('gonapi requires glibc on Linux', { cause: error })
+  }
+  throw error
+}
+`
 
 func Platform(m Meta, t toolchain.Target) Meta {
 	r := Meta{Name: m.Name + "-" + t.ID, Version: m.Version, OS: []string{t.Platform}, CPU: []string{t.CPU}, Main: "addon.node", Files: []string{"addon.node"}}

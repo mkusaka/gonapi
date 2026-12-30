@@ -24,7 +24,9 @@ packages and the loader on the same version.
    target as supported after running it on its target host.
 3. Run the [verification suite](../verification/README.md), including the
    full lifecycle run. Review a continuous 24-hour soak before promoting a
-   stable candidate. Record peak memory and final growth after warmup.
+   stable candidate. Run `node verification/candidate.cjs lifecycle.jsonl`
+   on the original log. Record the summary and separately verify exit status,
+   revision, timestamps and uninterrupted single-process execution.
 4. Compare repeated benchmarks on a fixed machine. Investigate regressions
    and check that ownership and validation semantics match.
 5. Rebuild twice from clean worktrees with the same toolchains and options.

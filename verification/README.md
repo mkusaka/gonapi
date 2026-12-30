@@ -91,3 +91,31 @@ SOAK_SECONDS=86400 node --expose-gc verification/stress.cjs --full > lifecycle.j
 
 Check the exit status, final elapsed time, peak and final RSS growth.
 Shorter runs do not establish continuous 24-hour stability.
+
+### Review local evidence
+
+Use the offline checker on the unmodified JSONL from a successful full
+run. It requires no addon, Go compiler, npm dependencies or network.
+
+```sh
+node --test verification/candidate.test.cjs
+node verification/candidate.cjs lifecycle.jsonl
+```
+
+The default profile requires at least 24 hours on the driver's elapsed
+clock, which includes warmup. To check the shorter full run for counts
+and memory only, use `node verification/candidate.cjs --counts-only lifecycle.jsonl`.
+The short profile cannot satisfy the duration gate. Both profiles require
+at least ten consecutive rounds with the expected cumulative counts for
+sync calls, promises and workers. The checker requires valid memory
+samples and independently recomputes RSS growth against a fixed 256 MiB
+budget at every round. It rejects gaps above 120 seconds between samples,
+allowing 240 seconds for the first sample including warmup.
+
+A passing check prints the input SHA-256, profile, counts and sampled
+memory summary. A failed check returns a nonzero status. Preserve the
+original log, exit status, revision, platform, toolchain versions and
+supervisor timestamps together. A digest identifies the bytes supplied.
+The checker cannot establish authenticity, verify a clean process exit,
+detect every edit or prove that one uninterrupted process produced the
+samples. Confirm those facts independently before release.
