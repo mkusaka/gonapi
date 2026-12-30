@@ -15,13 +15,20 @@ import (
 var validName = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)
 var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 
+// Conditional exports are evaluated in insertion order by Node and TypeScript.
+type Conditions struct {
+	Types   string `json:"types"`
+	Import  string `json:"import"`
+	Require string `json:"require"`
+}
+
 type Meta struct {
 	Name     string            `json:"name"`
 	Version  string            `json:"version"`
 	Main     string            `json:"main"`
 	Types    string            `json:"types,omitempty"`
 	Files    []string          `json:"files"`
-	Exports  map[string]string `json:"exports,omitempty"`
+	Exports  *Conditions       `json:"exports,omitempty"`
 	Optional map[string]string `json:"optionalDependencies,omitempty"`
 	OS       []string          `json:"os,omitempty"`
 	CPU      []string          `json:"cpu,omitempty"`
@@ -48,7 +55,7 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 	}
 	m.Main = "index.js"
 	m.Types = "index.d.ts"
-	m.Exports = map[string]string{"import": "./index.mjs", "require": "./index.js", "types": "./index.d.ts"}
+	m.Exports = &Conditions{Types: "./index.d.ts", Import: "./index.mjs", Require: "./index.js"}
 	m.Files = []string{m.Main, "index.mjs", m.Types}
 	js := "'use strict'\n"
 	if len(targets) == 0 {
@@ -57,7 +64,7 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 	} else {
 		m.Optional = map[string]string{}
 		js += "const id = process.platform + '-' + process.arch + (process.platform === 'linux' ? '-gnu' : '')\n"
-		js += "if (process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime) throw new Error('gonapi requires glibc on Linux')\n"
+		js += "try {\n"
 		js += "switch (id) {\n"
 		for _, t := range targets {
 			name := m.Name + "-" + t.ID
@@ -67,12 +74,12 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 			m.Optional[name] = m.Version
 			js += fmt.Sprintf("case %q: module.exports = require(%q); break\n", t.ID, name)
 		}
-		js += "default: throw new Error('Unsupported gonapi target ' + id)\n}\n"
+		js += "default: throw new Error('Unsupported gonapi target ' + id)\n}\n} catch (error) {\n  if (process.platform === 'linux' && process.report?.getReport && !process.report.getReport().header.glibcVersionRuntime) throw new Error('gonapi requires glibc on Linux', { cause: error })\n  throw error\n}\n"
 	}
 	esm := "import binding from './index.js'\nexport default binding\n"
-	for _, f := range p.Funcs {
+	for i, f := range p.Funcs {
 		if f.Receiver == "" || f.Constructor {
-			esm += fmt.Sprintf("export const %s = binding.%s\n", f.JSName, f.JSName)
+			esm += fmt.Sprintf("const fn%d = binding.%s\nexport { fn%d as %s }\n", i, f.JSName, i, f.JSName)
 		}
 	}
 	return map[string][]byte{"package.json": m.Manifest(), "index.d.ts": []byte(p.DTS()), "index.js": []byte(js), "index.mjs": []byte(esm)}, nil

@@ -45,3 +45,29 @@ Go type aliases resolve to their target. Unsupported declarations fail before wr
 ## Checks
 
 Run `go test ./internal/compiler` for IR, declaration, directive and property tests. Fuzz targets are `FuzzName` and `FuzzDirective`. To check the generated declarations against the basic example, install TypeScript and Node types as development dependencies, build the example, then run `bash tests/types.sh dist`.
+
+## Binding an existing package
+
+From a Go module, select an import path and name the functions to expose. This command wraps two standard library functions without source changes.
+
+```sh
+go run ./cmd/gonapi build -import strings -include TrimSpace,HasPrefix -out dist
+node -e "const {trimSpace,hasPrefix}=require('./dist'); console.log(hasPrefix(trimSpace('  Go  '),'G'))"
+```
+
+The source module must already resolve the import path. The same restrictions as any Go client apply to internal packages. The include list uses Go names and bypasses function name overrides. To rename a function or adapt a signature, add a local wrapper.
+
+## Generic algorithms
+
+The [generic example](../examples/generic/generic.go) exposes a concrete instantiation through an ordinary wrapper and names the record with `type IntBounds = Bounds[int32]`. The compiler needs the exported local alias in each signature to generate a stable TypeScript name. A raw `Bounds[int32]` result has no such name. Generic function exports and parameterized aliases remain unsupported.
+
+```sh
+go run ./cmd/gonapi build -source ./examples/generic -out dist
+node -e "const {measure,contains}=require('./dist'); console.log(contains(measure([1,4]),3))"
+```
+
+## Interoperability limits
+
+A module cannot export a function named `then`, as dynamic import would treat the namespace as a thenable. The names `globalThis` and `__esModule` are reserved for type declarations and module interoperability. Methods live in separate namespaces. Locally declared types such as `Record` are valid. In that case the emitter qualifies the corresponding TypeScript built-in through `globalThis`.
+
+Records must use supported field types, even inside a generic alias. For other packages' named records or scalar definitions, adapt to a local record or underlying scalar in a wrapper. Fixed array lengths and integer ranges are runtime checks. Nested byte slices use the wider `Uint8Array` declaration so records can be used in both directions.

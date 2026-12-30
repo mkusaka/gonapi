@@ -138,6 +138,14 @@ func (a *analyzer) function(fn *ast.FuncDecl, d directive) (Func, error) {
 	if !validName(f.JSName) && !f.Constructor {
 		return f, fmt.Errorf("invalid JavaScript name %q; choose name=identifier", f.JSName)
 	}
+	// A callable "then" makes dynamic import() assimilate the namespace
+	// as a promise. __esModule and globalThis affect interop and qualification.
+	if fn.Recv == nil && !f.Constructor {
+		switch f.JSName {
+		case "then", "__esModule", "globalThis":
+			return f, fmt.Errorf("reserved module export %q; choose name=identifier", f.JSName)
+		}
+	}
 	var obj types.Object
 	if fn.Recv != nil {
 		expr := fn.Recv.List[0].Type

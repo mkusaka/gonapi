@@ -158,3 +158,59 @@ export declare function contains(b: IntBounds, value: number): boolean;
 		t.Fatal(p.DTS())
 	}
 }
+
+func TestModuleNamespace(t *testing.T) {
+	for _, name := range []string{"then", "globalThis", "__esModule"} {
+		_, err := fixture(t, "//napi:export name="+name+"\nfunc F(){}")
+		if err == nil || !strings.Contains(err.Error(), "reserved module") {
+			t.Fatalf("reserved export %q: %v", name, err)
+		}
+	}
+	const base = `//napi:class
+type C struct{}
+//napi:constructor
+func NewC()*C {return &C{}}
+//napi:method
+func (c *C) Read(){}
+`
+	for _, decl := range []string{
+		"//napi:export name=C\nfunc Alias(){}",
+		"//napi:method name=read\nfunc(c *C) Read2(){}",
+		"//napi:constructor\nfunc Other()*C{return &C{}}",
+	} {
+		_, err := fixture(t, base+decl)
+		if err == nil || !strings.Contains(err.Error(), "duplicate JavaScript export") {
+			t.Errorf("want duplicate: %v", err)
+		}
+	}
+	if _, err := fixture(t, base+"//napi:export\nfunc Read(){}"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnonymousParameters(t *testing.T) {
+	p, err := fixture(t, "//napi:export\nfunc F(arg1 int, _ int, arg1__ int, options int, _ int){}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "export declare function f(arg1: number, arg1_: number, arg1__: number, arg3: number, arg4: number): void;\n"
+	if p.DTS() != want {
+		t.Fatal(p.DTS())
+	}
+}
+
+func TestAllowlistErrors(t *testing.T) {
+	for _, include := range [][]string{{"F", "F"}, {"Missing"}, {"private"}} {
+		_, err := fixture(t, "func F(){};func private(){}", include...)
+		if err == nil {
+			t.Fatalf("accepted invalid allowlist %+v", include)
+		}
+	}
+}
+
+func TestGenericRequiresAlias(t *testing.T) {
+	_, err := fixture(t, "type Box[T any] struct{Value T}\n//napi:export\nfunc F(x Box[int32]){}")
+	if err == nil || !strings.Contains(err.Error(), "unsupported binding type") {
+		t.Fatal(err)
+	}
+}
