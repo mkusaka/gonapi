@@ -104,3 +104,26 @@ from the two local series above.
 All nine medians favored gonapi on this runner. Only four of nine paired
 owned-input batches favored gonapi, reinforcing the need for a separate
 Buffer performance investigation.
+
+## After the Promise ownership change
+
+[The follow-up CI job](https://github.com/mkusaka/gonapi/actions/runs/52816715194/job/163491883792)
+ran the same synchronous comparison on Linux x64 and Node 24.22.3 at
+revision `e6e5821`. The asynchronous lifecycle changes are covered by a
+[separate job](https://github.com/mkusaka/gonapi/actions/runs/52816715143).
+
+| Operation | gonapi ns | napi-go ns | Ratio |
+| --- | ---: | ---: | ---: |
+| No-op | 74 | 90 | 1.22 |
+| Two numbers | 93 | 127 | 1.37 |
+| String 16 B | 145 | 170 | 1.17 |
+| String 1 KiB | 535 | 857 | 1.60 |
+| String 64 KiB | 15,551 | 24,191 | 1.56 |
+| Owned input 64 KiB | 10,779 | 10,729 | 0.995 |
+| Borrowed input 64 KiB | 5,336 | 5,659 | 1.06 |
+| Five-field input | 676 | 1,670 | 2.47 |
+| Five-field result | 709 | 2,001 | 2.82 |
+
+The second hosted run confirmed the direction of the record results.
+Owned bytes took about 0.47% longer here. The borrowed byte result was
+about 6% faster by ratio. Both byte cases remain sensitive to host load.

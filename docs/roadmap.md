@@ -13,7 +13,7 @@ requirements. A managed compiler handles the common cross-build path.
 | P3 · Conversion | Checked numeric ranges, strings, bytes, typed views, records, arrays, maps, optional fields and concrete generic aliases | [Benchmark](../benchmarks/README.md) and generated-input tests. Record paths consistently improved in the sample. String and byte rankings vary by run. |
 | P4 · Tooling | Scaffolding, configuration, diagnostics, source generation, build, watch, tests, toolchain manager and packaging | Six local CLI and example scenarios passed, including a fresh project with spaces in the name and protection for edited output. |
 | P5 · Lifecycle | Per-environment dispatch, bounded queues, class handles, cancellation and cleanup | Basic and advanced suites each passed eight tests on Node 24 Linux x64. Capacity test covers rejection at 4,096 outstanding calls and recovery. |
-| P6 · Distribution | Single package and per-platform npm packages with typed ESM and CJS consumers | All four target hosts passed offline installation and runtime verification. P6 complete on revision `b055d53`. |
+| P6 · Distribution | Single package and per-platform npm packages with typed ESM and CJS consumers | All four target hosts passed offline installation and runtime verification. P6 complete on revision `e6e5821`. |
 | P7 · Hardening | Property tests, fuzzing, mutation testing, Gobra, workload and memory checks | The full count profile passed on Linux x64. Continuous 24-hour qualification is outstanding. See [verification](../verification/README.md). |
 | P8 · Stable release | Compatibility policy, release rehearsal, issue handling and upgrade guidance | [Release review](release.md) requires a passing matrix, continuous soak evidence, two independent builds, and approval for distribution. No public release is implied by a commit. |
 
@@ -22,7 +22,7 @@ requirements. A managed compiler handles the common cross-build path.
 Each target requires an actual package installation and invocation. Binary
 format inspection alone never qualifies a host. The CI job exercises the
 loader, offline tarball installation, strict declarations, Worker teardown
-and native results. See [Native CI](https://github.com/mkusaka/gonapi/actions/runs/52786967394) for the jobs on revision `b055d53`.
+and native results. See [Native CI](https://github.com/mkusaka/gonapi/actions/runs/52816715194) for the jobs on revision `e6e5821`.
 
 | Target | Runtime evidence |
 | --- | --- |
@@ -61,7 +61,7 @@ raised by a package that was present but failed to initialize.
   thirty seconds. Preserve timeout and memory failures as test failures.
 - Gobra checks identifier classification, byte-count bounds and aligned
   arena advancement. It does not verify the whole runtime, C allocation,
-  garbage collection or JavaScript concurrency. The [proof job](https://github.com/mkusaka/gonapi/actions/runs/52786967394/job/163390066290) passed. All 14 targeted mutations
+  garbage collection or JavaScript concurrency. The [proof job](https://github.com/mkusaka/gonapi/actions/runs/52816715194/job/163491884003) passed. All 14 targeted mutations
   were detected. This is a count of selected mutants, not a coverage claim.
 
 ## Lifecycle results
@@ -93,9 +93,9 @@ declarations 24.19.5 on Linux x64. The managed cross compiler was Zig
 0.14.1. The references above distinguish local results from GitHub Actions.
 A queued or cancelled job provides no positive platform evidence.
 
-The [hosted lifecycle run](https://github.com/mkusaka/gonapi/actions/runs/52786967426)
-also passed the count profile on revision `b055d53` in 13.507 seconds, with peak
-sampled RSS growth of 44.61 MiB. The Windows DLL still has a documented
+The [hosted lifecycle run](https://github.com/mkusaka/gonapi/actions/runs/52816715143)
+also passed the count profile on revision `e6e5821` in 21.384 seconds, with peak
+sampled RSS growth of 43.48 MiB. The Windows DLL still has a documented
 [metadata difference](design.md) across fresh cross builds. A continuous
 24-hour qualification has yet to be performed.
 
@@ -112,7 +112,23 @@ The old fixture used 500 ms native waits. Under scheduling delays the work
 could finish before the parent acted. The fixture now uses waits longer
 than the whole round watchdog, checks early settlement through shared memory
 and preserves startup errors. The observed exit alone cannot identify its
-cause. The memory trend needs a separate review of pending work at teardown.
+cause. The [pending Promise comparison](runtime.md#pending-promise-retention-experiment)
+led to explicit resolver ownership and cleanup. In the matched termination
+experiment total RSS growth fell from 12.88 MiB to 0.88 MiB.
 
 See [compatibility review](compatibility.md) and [packaging review](packaging.md)
 for the preview's public surface and archive inventory.
+
+## Requalification after the ownership change
+
+Both workflows passed on [the revised implementation](https://github.com/mkusaka/gonapi/commit/e6e582191b3d820997a383cfe6b3264d794ecf9f466df676bfd0f7758a77a878).
+The matrix checked the updated archive allowlists and the new Promise path.
+The hosted lifecycle run validated the complete ten-round transcript against
+the count and memory limits. Its final RSS increase was 43.24 MiB.
+
+A second continuous run used the revised fixture and native binary. The host
+went offline before completion. No successful process exit or complete
+24-hour transcript was available. This is an interrupted run, not evidence
+of either a runtime failure or 24-hour stability. Do not concatenate runs.
+Qualification requires a host that can retain the same process for a full
+day and preserve its output. Stable publication remains pending.
