@@ -1,0 +1,96 @@
+package compiler
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Options selects a package, build context and optional allowlist of functions.
+// Env overlays the current environment. Include permits unannotated Go functions.
+type Options struct {
+	ImportPath string
+	Include    []string
+	Env        []string
+	Tags       []string
+}
+
+func Load(dir string) (*Package, error) { return LoadWith(dir, Options{}) }
+
+// LoadWith asks Go to select files and resolve types using the same build tags,
+// platform and module graph as the native build. Read the root export data too:
+// type checking it a second time would require reimplementing cgo and //go:embed.
+func LoadWith(dir string, opts Options) (*Package, error) {
+	path := opts.ImportPath
+	if path == "" {
+		path = "."
+	}
+	args := []string{"list", "-deps", "-export", "-json=ImportPath,Name,Dir,GoFiles,CgoFiles,Export,DepOnly"}
+	if len(opts.Tags) > 0 {
+		args = append(args, "-tags="+strings.Join(opts.Tags, ","))
+	}
+	args = append(args, "--", path)
+	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), opts.Env...)
+	data, err := cmd.Output()
+	if err != nil {
+		if e, ok := err.(*exec.ExitError); ok {
+			return nil, fmt.Errorf("load Go package: %s", strings.TrimSpace(string(e.Stderr)))
+		}
+		return nil, fmt.Errorf("load Go package: %w", err)
+	}
+	type listing struct {
+		ImportPath, Name, Dir, Export string
+		GoFiles, CgoFiles             []string
+		DepOnly                       bool
+	}
+	var root listing
+	files := map[string]string{}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	for dec.More() {
+		var l listing
+		if err := dec.Decode(&l); err != nil {
+			return nil, fmt.Errorf("read go list: %w", err)
+		}
+		files[l.ImportPath] = l.Export
+		if !l.DepOnly {
+			if root.Name != "" {
+				return nil, fmt.Errorf("expected one Go package, found multiple")
+			}
+			root = l
+		}
+	}
+	if root.Name == "" || root.Name == "main" {
+		return nil, fmt.Errorf("expected an importable Go package (not package main)")
+	}
+	fset := token.NewFileSet()
+	imp := importer.ForCompiler(fset, "gc", func(name string) (io.ReadCloser, error) {
+		return os.Open(files[name])
+	})
+	pkg, err := imp.Import(root.ImportPath)
+	if err != nil {
+		return nil, fmt.Errorf("read Go export data (use matching Go toolchains): %w", err)
+	}
+	names := append(root.GoFiles, root.CgoFiles...)
+	slices.Sort(names)
+	src := make([]*ast.File, 0, len(names))
+	for _, name := range names {
+		file, err := parser.ParseFile(fset, filepath.Join(root.Dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		src = append(src, file)
+	}
+	return analyze(fset, src, pkg, opts.Include)
+}
