@@ -41,6 +41,8 @@ jobs:
           git ls-files -z '*.go' | xargs -0 gofmt -l > "$RUNNER_TEMP/format"
           cat "$RUNNER_TEMP/format"
           test ! -s "$RUNNER_TEMP/format"
+      - name: Test qualification supervisor
+        run: python3 -B verification/test_qualify.py
       - run: go vet ./...
       - run: go test -race -count=1 ./...
       - name: Mutation testing
@@ -124,11 +126,18 @@ jobs:
       - name: End-to-end examples
         if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
         run: node --test tests/examples.test.cjs
-      - name: Inspect four cross-compiled native modules
+      - name: Cross-compile four native modules
         if: >-
           matrix.os == 'ubuntu-24.04' && matrix.node == 24 &&
           (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         timeout-minutes: 25
         run: |
           go run ./cmd/gonapi pack -compiler zig -all -source examples/basic -out npm-cross
-          node tests/cross.cjs
+      - name: Rebuild Windows x64 and compare standalone and packaged binaries
+        if: >-
+          matrix.os == 'ubuntu-24.04' && matrix.node == 24 &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        timeout-minutes: 10
+        run: |
+          go run ./cmd/gonapi build -compiler zig -target win32-x64 -source examples/basic -out npm-check-win
+          node tests/cross.cjs npm-cross npm-check-win/addon.node

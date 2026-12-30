@@ -94,3 +94,45 @@ test('later getters cannot invalidate earlier typed-array snapshots', () => {
   assert.deepEqual(addon.echoArray(pair), [Float32Array.of(7), Float32Array.of(8)])
   assert.equal(first.byteLength, 0)
 })
+
+test('owned bytes before scalar parameters never mutate JS storage', () => {
+  const original = new Uint8Array(65538).fill(17)
+  const offset = original.subarray(1, -1)
+  const changed = addon.setFirst(offset, 39)
+  assert(Buffer.isBuffer(changed))
+  assert.equal(changed[0], 39)
+  assert.equal(original[1], 17)
+  original.fill(0)
+  assert.equal(changed.at(-1), 17)
+  assert.throws(() => addon.setFirst(offset, 256), TypeError)
+})
+
+test('typed array outputs own copies on both sides of the direct threshold', () => {
+  for (const n of [0, 127, 128, 129, 8192]) {
+    const src = new Float64Array(n + 2).subarray(1, n + 1).fill(1.25)
+    const result = addon.doubles(src)
+    assert.deepEqual(result, src)
+    src.fill(0)
+    assert.deepEqual(result, new Float64Array(n).fill(1.25))
+    const bytes = new Uint8Array(n * 8).fill(9)
+    const view = addon.view(bytes)
+    assert.deepEqual(view, bytes)
+    bytes.fill(0)
+    if (n) assert.equal(view[0], 42)
+  }
+})
+
+test('a later record getter cannot detach an owned input before decoding', () => {
+  const data = new Uint8Array(4096).fill(42)
+  const saved = Buffer.from(data)
+  const result = addon.withUser(data, {
+    get labels() {
+      structuredClone(data.buffer, { transfer: [data.buffer] })
+      return []
+    },
+    maybe: null,
+    attributes: {}
+  })
+  assert.equal(data.byteLength, 0)
+  assert.deepEqual(result, saved)
+})

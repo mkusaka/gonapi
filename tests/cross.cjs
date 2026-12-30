@@ -3,11 +3,16 @@
 // Inspect cross-built artifacts on the build host. Native CI also executes the
 // packages built on their destination hosts.
 const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 const { readFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
 const { homedir } = require('node:os')
 
 const root = resolve(process.argv[2] || 'npm-cross')
+// Optional second artifact from a standalone managed Zig build of the same
+// source. Compare the entire PE image, including linker metadata.
+const standalone = process.argv[3]
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const manifest = id => JSON.parse(readFileSync(join(root, id, 'package.json'), 'utf8'))
 const main = manifest('main')
 const targets = ['linux-x64-gnu', 'linux-arm64-gnu', 'darwin-arm64', 'win32-x64']
@@ -44,6 +49,12 @@ for (const id of targets) {
       assert.equal(bin.readUInt32LE(pe), 0x4550)
       assert.equal(bin.readUInt16LE(pe + 4), 0x8664)
       assert(bin.readUInt16LE(pe + 22) & 0x2000)
+      if (standalone) {
+        const packedHash = sha256(bin)
+        const standaloneHash = sha256(readFileSync(resolve(standalone)))
+        assert.equal(standaloneHash, packedHash, 'Windows standalone and split package PE digests differ')
+        console.log(id, 'matched standalone SHA-256', packedHash)
+      }
       break
     }
   }

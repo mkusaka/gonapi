@@ -7,6 +7,19 @@ import (
 	"github.com/mkusaka/gonapi/internal/compiler"
 )
 
+// A non-coercing scalar reader cannot invoke property getters or detach
+// a previous byte argument. Keep the staging copy for unknown codecs.
+func scalarTail(params []compiler.Field) bool {
+	for _, p := range params {
+		switch p.Type.Kind {
+		case "bool", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (g *generator) function(i int, fn compiler.Func) {
 	n := len(fn.Params)
 	ids := make([]int, n)
@@ -80,9 +93,10 @@ func (g *generator) function(i int, fn compiler.Func) {
 		} else if !fn.Async && param.Type.Kind == "string" {
 			g.C("if(!text_input(e,args[%d],f,&f->args[%d],true))goto invalid;", j, j)
 		} else {
-			// Only the last direct view may borrow. JS property getters invoked by
-			// later arguments could otherwise detach its backing store.
-			borrow := j == n-1 && !fn.Async && (param.Type.Kind == "bytes" || param.Type.Kind == "typed")
+			// Ordinary []byte is always copied by decode. Skip the extra C
+			// snapshot only when no later reader can reenter JavaScript.
+			borrow := !fn.Async && ((param.Type.Kind == "bytes" && scalarTail(fn.Params[j+1:])) ||
+				(param.Type.Kind == "typed" && j == n-1))
 			g.C("if(!in%d(e,args[%d],f,&f->args[%d],%t))goto invalid;", ids[j], j, j, borrow)
 		}
 	}
@@ -102,7 +116,7 @@ func (g *generator) function(i int, fn compiler.Func) {
 		if fn.Constructor {
 			g.C("else if(napi_type_tag_object(e,self,&tag)==napi_ok && napi_wrap(e,self,(void*)f->receiver,release_handle,NULL,NULL)==napi_ok)result=self;else{goRelease(f->receiver);failure(e,\"cannot wrap instance\",false);}")
 		} else if result.Kind != "void" {
-			if result.Kind == "string" || result.Kind == "bytes" {
+			if result.Kind == "string" || result.Kind == "bytes" || result.Kind == "typed" {
 				g.C("else if(f->direct)result=f->direct;")
 			}
 			g.C("else if(!out%d(e,&f->out,&result))result=failure(e,\"invalid Go result\",false);", out)
@@ -177,6 +191,12 @@ func (g *generator) function(i int, fn compiler.Func) {
 	if fn.Constructor {
 		g.Go("if value==nil{fail(f,\"nil constructor result\");return};f.receiver=C.uintptr_t(cgo.NewHandle(&instance[target.%s]{value:value}))", fn.JSName)
 	} else if result.Kind != "void" {
+		if !fn.Async && result.Kind == "typed" {
+			_, tag, width := viewType(result)
+			g.Go("if len(value)>=%d {", 1024/width)
+			g.Go("if _,ok:=checkedSize(len(value),%d);!ok||C.direct_view(f,unsafe.Pointer(unsafe.SliceData(value)),C.size_t(len(value)),C.napi_%s_array,%d)==0{fail(f,\"invalid Go result\")}", width, tag, width)
+			g.Go("return}")
+		}
 		if !fn.Async && (result.Kind == "bytes" || result.Kind == "string") {
 			data, text := "SliceData", 0
 			if result.Kind == "string" {

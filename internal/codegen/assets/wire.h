@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "js_native_api_types.h"
 
 _Static_assert(sizeof(void*) == 8, "gonapi requires a 64-bit target");
 
@@ -54,6 +55,7 @@ static inline void dispose(frame *f) {
 }
 int direct_read(frame *f, slot *s, void *dst);
 int direct_write(frame *f, void *src, size_t size, int text);
+int direct_view(frame *f, void *src, size_t count, napi_typedarray_type type, size_t width);
 void drop_frame(frame *f);
 int wake_owner(void *owner);
 #endif

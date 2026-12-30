@@ -69,3 +69,17 @@ func PanicAsync(ctx context.Context) { Panic() }
 
 //napi:export
 func ExitAsync(ctx context.Context) { runtime.Goexit() }
+
+//napi:export
+func SetFirst(data []byte, value uint8) []byte {
+	if len(data) > 0 {
+		data[0] = value
+	}
+	return data
+}
+
+//napi:export
+func Doubles(data napi.Float64Array) napi.Float64Array { return data }
+
+//napi:export
+func WithUser(data []byte, user User) []byte { return data }

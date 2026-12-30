@@ -190,3 +190,12 @@ The generated diagnostic omits local paths. Node itself can print paths
 in stack traces and other errors. Redact those before sharing logs.
 A resolved module's own initialization errors retain their original
 messages, including a nested `MODULE_NOT_FOUND`.
+
+## Selecting a compiler on Windows
+
+For a native Windows build, auto mode honors an existing `CC`, then looks
+for GCC on PATH and otherwise selects Zig. The CLI does not discover MSVC
+projects. `doctor` reports PATH availability separately from the managed
+compiler cache. A false Zig PATH check does not rule out a successful managed
+build. Set `GONAPI_ZIG` only to use a trusted external Zig executable. That
+override bypasses the managed download and its archive checksum.

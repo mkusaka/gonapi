@@ -127,3 +127,12 @@ revision `e6e5821`. The asynchronous lifecycle changes are covered by a
 The second hosted run confirmed the direction of the record results.
 Owned bytes took about 0.47% longer here. The borrowed byte result was
 about 6% faster by ratio. Both byte cases remain sensitive to host load.
+
+## Additional transfer cases
+
+The [transfer benchmark](transfers.md) exercises an owned byte slice before
+scalar arguments and a typed view returned from Go. The generated code can
+now avoid staging those bytes in a separate C allocation on eligible paths.
+A later property getter still forces an input snapshot. The initial local
+timings changed direction under contention. The eliminated copy is a
+structural improvement without a measured universal latency guarantee.

@@ -172,6 +172,21 @@ func reservePackage(source, target string) (string, error) {
 	return dir, nil
 }
 
+// Zig parses -Wl options after regular compiler arguments. Keep the final
+// COFF link stripped even when cgo supplies -g after Go's initial -s flag.
+// A PDB generated from temporary object paths can vary between builds.
+func releaseFlags(target string, env []string) string {
+	const flags = "-ldflags=-s -w"
+	if strings.HasPrefix(target, "win32-") {
+		for _, setting := range env {
+			if strings.HasPrefix(setting, `CC="`) && strings.Contains(setting, `" cc -target `) {
+				return flags + " -extldflags=-Wl,--strip-all,-Brepro"
+			}
+		}
+	}
+	return flags
+}
+
 func (o Options) native(ctx context.Context, target string, env []string, files map[string][]byte, out string) error {
 	tmp, err := reservePackage(o.Source, target)
 	if err != nil {
@@ -189,7 +204,7 @@ func (o Options) native(ctx context.Context, target string, env []string, files 
 	}
 	args := []string{"build", "-trimpath", "-buildvcs=false", "-buildmode=c-shared", "-o", dest}
 	if !o.Debug {
-		args = append(args, "-ldflags=-s -w")
+		args = append(args, releaseFlags(target, env))
 	}
 	if len(o.Tags) > 0 {
 		args = append(args, "-tags="+strings.Join(o.Tags, ","))

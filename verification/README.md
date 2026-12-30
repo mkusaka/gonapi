@@ -1,5 +1,7 @@
 # Verification
 
+For release evidence, use the [continuous qualification supervisor](qualification.md) to check the process lifetime, binary identity and raw log.
+
 The proof checks the production identifier classifier and the allocation helpers
 that the generator embeds into each addon's Go wrapper. The script stages the
 two sources in one package, adding only a package clause to the wrapper fragment.

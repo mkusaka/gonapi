@@ -96,7 +96,7 @@ Dependencies requiring additional native libraries may need a custom sysroot.
 
 | Command | Result |
 | --- | --- |
-| `gonapi doctor` | Check host tools and compiler version |
+| `gonapi doctor` | Check tools on PATH, the CLI Go version and the configured Zig version |
 | `gonapi explain` | Print generated declaration surface |
 | `gonapi gen` | Emit sources for inspection without linking |
 | `gonapi build -emit-c` | Build a single package and preserve generated sources |

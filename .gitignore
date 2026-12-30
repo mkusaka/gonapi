@@ -46,3 +46,5 @@ node_modules/
 /dist-advanced/
 /lifecycle.jsonl
 /npm-cross/
+/npm-check-win/
+/inspect/

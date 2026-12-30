@@ -78,6 +78,15 @@ The exported Node-API registration symbol remained present.
 Zig 0.14.1 rejected the no-insert-timestamp argument. Explicit Brepro,
 disabling native debug information, an absolute linker temporary directory,
 and omitting the Go build ID did not produce matching fresh DLLs.
-Do not discard metadata or normalize bytes after linking to mask the
-difference. Leave Windows byte reproducibility open and qualify each host
-and toolchain before promising identical binaries.
+The successful combination was `-Wl,--strip-all,-Brepro` at the final
+external link. A compiler-level strip flag can be followed by debug flags.
+Applying both settings at the linker removed the variable CodeView entry
+and retained the reproducible-build marker and Node-API registration export.
+Windows release builds using the Zig backend use this combination. Debug builds
+and system compilers keep their previous behavior.
+
+Two fresh CLI builds of the updated fixture on Linux x64 produced the same
+Windows x64 DLL digest with Zig 0.14.1. A separate control verified that
+the old flags produced different digests on fresh links. The test compares
+unmodified files. The result applies to these inputs and toolchain versions,
+not arbitrary native dependencies or other linkers.

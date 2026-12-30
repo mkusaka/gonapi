@@ -95,8 +95,7 @@ A queued or cancelled job provides no positive platform evidence.
 
 The [hosted lifecycle run](https://github.com/mkusaka/gonapi/actions/runs/52816715143)
 also passed the count profile on revision `e6e5821` in 21.384 seconds, with peak
-sampled RSS growth of 43.48 MiB. The Windows DLL still has a documented
-[metadata difference](design.md) across fresh cross builds. A continuous
+sampled RSS growth of 43.48 MiB. The original Windows DLL [metadata difference](design.md#repeated-cross-build-measurements) was resolved in subsequent managed Zig release builds. A continuous
 24-hour qualification has yet to be performed.
 
 ## Continuous qualification attempt

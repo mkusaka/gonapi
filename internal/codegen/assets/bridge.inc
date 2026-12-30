@@ -128,6 +128,15 @@ static bool view_out(napi_env e, const slot *s, napi_value *v,
   CHECK(napi_create_typedarray(e,t,s->len,ab,0,v));
   return true;
 }
+// A transient slot avoids allocating an intermediate C copy of a large
+// synchronous result. The VM owns the array buffer before this call returns.
+int direct_view(frame *f, void *src, size_t count, napi_typedarray_type type, size_t width) {
+  slot input = {.ptr=src, .len=count};
+  napi_value result;
+  if (!view_out(f->env,&input,&result,type,width)) return 0;
+  f->direct = result;
+  return 1;
+}
 static bool nullish(napi_env e,napi_value v,bool *result) {
   napi_valuetype type;
   CHECK(napi_typeof(e,v,&type));

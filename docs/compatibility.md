@@ -91,7 +91,7 @@ Keep the exact toolchain versions and dependency checksums with each candidate.
 - Repeat the matrix for any changed source. Preserve the [lifecycle evidence](../verification/README.md)
   for the exact candidate, including a continuous 24-hour run and the original
   log. The count profile alone cannot rule out slow leaks.
-- Compare independent clean builds. Resolve or explicitly document the
+- Compare independent clean builds. Recheck the fix for
   [Windows metadata differences](design.md#repeated-cross-build-measurements).
   Verify performance on a quiet host with matching ownership policies.
 - Review notices before publishing. The source includes the [project license](../LICENSE)

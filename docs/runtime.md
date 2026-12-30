@@ -24,7 +24,7 @@ The synchronous frame includes a 1 KiB scratch area. Offsets are multiples of ei
 
 A borrowed view is valid **only during the synchronous call**. Treat it as read-only unless intentional in-place mutation is part of your API. Copy it before retaining it, storing it in an instance or passing it to a goroutine. Avoid concurrently modifying the backing storage through another worker. A returned slice is copied even if it aliases the input view. To return a Node Buffer while borrowing the input, see `CopyView` in [the basic example](../examples/basic/basic.go).
 
-Earlier arguments, nested fields and variadic views are snapshotted because accessing a later property may invoke JavaScript and detach or replace the backing storage. Async inputs are snapshotted before returning to JavaScript. Application code still owns synchronization for Go data shared across calls.
+Earlier typed views, nested fields and variadic views are snapshotted because accessing a later property may invoke JavaScript and detach or replace the backing storage. A direct synchronous `[]byte` argument needs only its Go copy when all following arguments are numeric or Boolean. These readers do not coerce inputs or invoke JavaScript getters. A later record or collection still requires an earlier snapshot. Async inputs are snapshotted before returning to JavaScript. Application code still owns synchronization for Go data shared across calls.
 
 ### Choosing how to read bytes
 
@@ -69,7 +69,7 @@ Short strings use spare frame storage. A UTF-8 conversion near the end of that s
 
 For a direct synchronous string result, the generator can reuse an input JavaScript string if the output has the same Go data pointer and length as the selected large input. It declines reuse when the UTF-8 result contains U+FFFD. This preserves the normal conversion of unmatched UTF-16 surrogates, at the cost of missing some reuse opportunities for genuine replacement characters.
 
-Large synchronous string and Buffer results can be copied directly into Node from Go during the callback. The helper never retains the Go pointer. The current threshold is 1,024 bytes. Smaller results normally stay in the C arena. The threshold is a tuning choice. It is not a guarantee of a speedup on a given application, runtime or machine. Benchmark both owned and borrowed inputs and include allocation and GC cost.
+Large synchronous strings, Buffers and typed arrays can be copied directly into Node from Go during the callback. For a typed array the destination is a fresh Node-owned ArrayBuffer, including when the function returns a borrowed input slice. The helper never retains the Go pointer. The current threshold is 1,024 bytes. Smaller results normally stay in the C arena. The threshold is a tuning choice. It is not a guarantee of a speedup on a given application, runtime or machine. Benchmark both owned and borrowed inputs and include allocation and GC cost.
 
 ## Asynchronous calls and shutdown
 
