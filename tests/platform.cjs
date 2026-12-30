@@ -1,0 +1,63 @@
+'use strict'
+// Test what an offline consumer actually installs. No publication, lifecycle
+// scripts, package symlinks or registry requests are needed.
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
+const { join, resolve } = require('node:path')
+const assert = require('node:assert/strict')
+
+const target = process.platform + '-' + process.arch + (process.platform === 'linux' ? '-gnu' : '')
+const output = resolve(process.argv[2] || 'npm')
+const cwd = mkdtempSync(join(process.cwd(), '.gonapi-consumer-'))
+const json = file => JSON.parse(readFileSync(file, 'utf8'))
+const run = require('./run.cjs')(cwd)
+const npm = (...args) => run('npm', [...args, '--offline', '--ignore-scripts', '--no-fund', '--no-audit'])
+
+function packed(folder, expected) {
+  const [pkg] = JSON.parse(npm('pack', join(output, folder), '--json'))
+  assert.deepEqual(pkg.files.map(file => file.path).sort(), expected.slice().sort())
+  return pkg.filename
+}
+
+try {
+  const main = json(join(output, 'main', 'package.json'))
+  const platform = json(join(output, target, 'package.json'))
+  assert.equal(main.optionalDependencies[platform.name], platform.version)
+  assert.deepEqual(platform.os, [process.platform])
+  assert.deepEqual(platform.cpu, [process.arch])
+  if (process.platform === 'linux') assert.deepEqual(platform.libc, ['glibc'])
+
+  writeFileSync(join(cwd, 'package.json'), '{"private":true}')
+  const root = packed('main', ['package.json', 'index.js', 'index.mjs', 'index.d.ts'])
+  const native = packed(target, ['package.json', 'addon.node'])
+  npm('install', '--no-package-lock', './' + native, './' + root)
+  const name = JSON.stringify(main.name)
+  const checks = `
+    if (add(4, 5) !== 9 || new Counter().increment() !== 1) throw Error('runtime mismatch')
+    if (await doubleAsync(4) !== 8) throw Error('async mismatch')
+  `
+  run(process.execPath, ['--input-type=commonjs', '-e', `
+    const { add, Counter, doubleAsync } = require(${name})
+    ;(async () => { ${checks} })().catch(() => { process.exitCode = 1 })
+  `])
+  run(process.execPath, ['--input-type=module', '-e', `
+    import { add, Counter, doubleAsync } from ${name}
+    ${checks}
+  `])
+  const consumer = `
+    import type { User } from ${name}
+    import { add, makeUser, doubleAsync } from ${name}
+    const user: User = makeUser(1)
+    const answer: Promise<number> = doubleAsync(add(user.id, user.age))
+    // @ts-expect-error ensure the package didn't resolve as any
+    add(user.name, user.id)
+  `
+  for (const ext of ['mts', 'cts']) writeFileSync(join(cwd, 'sample.' + ext), consumer)
+  run(process.execPath, [require.resolve('typescript/bin/tsc', { paths: [cwd] }), '--strict',
+    '--target', 'es2022', '--module', 'nodenext', '--types', 'node', '--noEmit', 'sample.mts', 'sample.cts'])
+  console.log('Offline install, CJS, ESM and TypeScript consumers passed for ' + target)
+} catch (error) {
+  console.error('Platform smoke failed:', error.code || error.message)
+  process.exitCode = 1
+} finally {
+  rmSync(cwd, { recursive: true, force: true })
+}

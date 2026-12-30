@@ -175,7 +175,7 @@ func (a *analyzer) function(fn *ast.FuncDecl, d directive) (Func, error) {
 		if f.Variadic && i == sig.Params().Len()-1 {
 			typ, err = a.container("slice", t.(*types.Slice).Elem())
 		} else {
-			typ, err = a.convert(t)
+			typ, err = a.convert(p.Type())
 		}
 		if err != nil {
 			return f, fmt.Errorf("parameter %d: %w", i+1, err)

@@ -2,10 +2,11 @@ package compiler
 
 import (
 	"fmt"
-	"github.com/mkusaka/gonapi/internal/verify"
 	"go/ast"
 	"strings"
 	"unicode"
+
+	"github.com/mkusaka/gonapi/internal/verify"
 )
 
 // Lower the leading initialism only (URLForID -> urlForID, JSON -> json).

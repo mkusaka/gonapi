@@ -5,7 +5,7 @@ that the generator embeds into each addon's Go wrapper. The script stages the
 two sources in one package, adding only a package clause to the wrapper fragment.
 Gobra runs with overflow checking enabled. The v26.09 image is pinned by digest.
 
-Run from the repository root:
+Run from the repository root.
 
 ```sh
 bash verification/prove.sh
@@ -48,3 +48,39 @@ Each CI run has a short fuzz budget. Scheduled runs use a longer budget.
 The native matrix loads real addons on each runner. Benchmarks are diagnostic
 because shared runners introduce timing variance. Compare repeated samples
 on a fixed host before changing performance-sensitive code.
+
+## Native lifecycle
+
+Build the basic addon, then run the smoke or full profile.
+
+```sh
+go run ./cmd/gonapi build -source ./examples/basic -out ./dist
+node --expose-gc verification/stress.cjs
+node --expose-gc verification/stress.cjs --full
+```
+
+After warmup, the full profile runs at least ten rounds of one million
+synchronous calls, 100,000 promises in batches of up to 64 and ten worker
+terminations with pending waits. Each round checks cancellation, a class
+instance, buffer copying and subsequent async progress. A watchdog fails
+stalled rounds. Each JSON line includes cumulative workload counts and
+post-GC process memory in bytes. The worker must signal that it queued its
+jobs before termination. It need not have started all eight waits.
+
+The default RSS growth budget is 256 MiB above the warmup sample. Override
+MAX_RSS_GROWTH_MIB to investigate a tighter limit. RSS includes allocator
+retention, native memory and the Go runtime. Forcing JavaScript GC does
+not force the Go collector. Review the trend and repeat outliers before
+attributing growth to a particular component.
+
+Native lifecycle runs the full profile nightly. Manual runs offer up to
+four hours on hosted runners. For a continuous 24-hour qualification,
+use a dedicated host with no CI job time limit and a trusted revision.
+Keep the same Node process running and retain every sample.
+
+```sh
+SOAK_SECONDS=86400 node --expose-gc verification/stress.cjs --full > lifecycle.jsonl
+```
+
+Check the exit status, final elapsed time, peak and final RSS growth.
+Shorter runs do not establish continuous 24-hour stability.

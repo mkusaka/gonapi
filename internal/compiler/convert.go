@@ -47,7 +47,17 @@ func (a *analyzer) convert(in types.Type) (Type, error) {
 				return Type{Kind: "typed", Name: name}, nil
 			}
 		}
-		if obj.Pkg() != a.pkg || !obj.Exported() || v.TypeArgs().Len() != 0 {
+		// A concrete alias supplies a stable Go and TypeScript name without
+		// inventing names for arbitrary type instantiations.
+		if v.TypeArgs().Len() != 0 {
+			alias, ok := in.(*types.Alias)
+			if !ok || alias.TypeArgs().Len() != 0 {
+				break
+			}
+			obj = alias.Obj()
+			name = obj.Name()
+		}
+		if obj.Pkg() != a.pkg || !obj.Exported() {
 			break
 		}
 		if _, ok := a.classes[name]; ok {

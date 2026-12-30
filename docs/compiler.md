@@ -2,7 +2,7 @@
 
 ## Input
 
-The source must be an importable package. Its ordinary Go build, including platform filters and build tags, determines the binding surface. The frontend calls `go list -deps -export`, parses only the selected root source files for annotations, and reads Go's compiled type information with `go/importer`. This accepts source that uses cgo internally and avoids type checking the same dependency graph twice. The CLI and the Go executable should use matching compiler versions.
+The source must be an importable package. Its ordinary Go build, including platform filters and build tags, determines the binding surface. The frontend calls `go list -export`, parses only the selected root source files for annotations, and reads Go's compiled type information with `go/importer`. This accepts source that uses cgo internally and avoids type checking the same dependency graph twice. The CLI and the Go executable should use matching compiler versions.
 
 The frontend normalizes declarations into a package IR shared by the native binding generator and the TypeScript emitter. Fields preserve declaration order. Exported functions are visited in filename order and then source order. The IR contains module import paths but does not include build directories.
 

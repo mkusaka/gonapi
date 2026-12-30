@@ -131,3 +131,30 @@ func TestShadowedBuiltins(t *testing.T) {
 		t.Fatal(p.DTS())
 	}
 }
+
+func TestImportStandardLibrary(t *testing.T) {
+	p, err := LoadWith(".", Options{ImportPath: "strings", Include: []string{"TrimSpace", "HasPrefix"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Path != "strings" || len(p.Funcs) != 2 || !strings.Contains(p.DTS(), "function trimSpace(") || !strings.Contains(p.DTS(), "function hasPrefix(") {
+		t.Fatal(p.DTS())
+	}
+}
+
+func TestConcreteAlias(t *testing.T) {
+	p, err := LoadWith(".", Options{ImportPath: "github.com/mkusaka/gonapi/examples/generic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `export interface IntBounds {
+  min: number;
+  max: number;
+}
+export declare function measure(values: Array<number>): IntBounds;
+export declare function contains(b: IntBounds, value: number): boolean;
+`
+	if p.DTS() != want || p.Funcs[0].Result.GoType() != "target.IntBounds" {
+		t.Fatal(p.DTS())
+	}
+}

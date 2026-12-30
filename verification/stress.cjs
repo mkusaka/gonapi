@@ -1,0 +1,90 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+const { performance } = require('node:perf_hooks')
+const { isMainThread, Worker, parentPort } = require('node:worker_threads')
+const addon = require('../dist')
+
+if (!isMainThread) {
+  // Notify the host only after enqueueing native jobs. Never await their results.
+  for (let i = 0; i < 8; i++) addon.wait(500).catch(() => {})
+  parentPort.postMessage('pending')
+} else {
+  run().catch(error => {
+    console.error(error.message)
+    process.exit(1)
+  })
+}
+
+async function terminatePending() {
+  const worker = new Worker(__filename)
+  try {
+    const [ready] = await once(worker, 'message', { signal: AbortSignal.timeout(30000) })
+    assert.equal(ready, 'pending')
+  } finally {
+    assert.equal(await worker.terminate(), 1, 'worker exited before termination')
+  }
+}
+
+async function exercise(syncCount, promiseCount, workerCount) {
+  for (let i = 0; i < syncCount; i++) {
+    if (addon.add(i, 1) !== i + 1) throw Error('sync result mismatch')
+  }
+  const limit = 64
+  for (let start = 0; start < promiseCount; start += limit) {
+    const batch = Array.from({ length: Math.min(limit, promiseCount - start) },
+      (_, i) => addon.doubleAsync(start + i))
+    const results = await Promise.all(batch)
+    for (const [i, value] of results.entries()) {
+      if (value !== 2 * (start + i)) throw Error('async result mismatch')
+    }
+  }
+
+  const counter = new addon.Counter()
+  assert.equal(counter.increment(), 1)
+  const buf = Buffer.alloc(65536, 42)
+  assert.deepEqual(addon.copyBytes(buf), buf)
+  const controller = new AbortController()
+  const rejected = assert.rejects(addon.wait(1000, { signal: controller.signal }))
+  controller.abort()
+  await rejected
+  for (let i = 0; i < workerCount; i++) await terminatePending()
+  assert.equal(await addon.doubleAsync(21), 42)
+}
+
+async function run() {
+  assert(global.gc, 'run with node --expose-gc')
+  const full = process.argv.includes('--full')
+  const seconds = Number(process.env.SOAK_SECONDS ?? 0)
+  const maxGrowth = Number(process.env.MAX_RSS_GROWTH_MIB ?? 256)
+  assert(Number.isSafeInteger(seconds) && seconds >= 0)
+  assert(Number.isSafeInteger(maxGrowth) && maxGrowth > 0)
+  const sizes = full ? [1000000, 100000, 10] : [10000, 1000, 1]
+  const started = performance.now()
+  const warmupTimer = setTimeout(() => process.exit(1), 120000)
+  await exercise(10000, 1000, 2)
+  clearTimeout(warmupTimer)
+  global.gc()
+  const initial = process.memoryUsage()
+  console.log(JSON.stringify({ warmup: initial }))
+  let round = 0
+  do {
+    // A referenced timer also detects unresolved promises after all other handles close.
+    const watchdog = setTimeout(() => {
+      console.error('round timeout')
+      process.exit(1)
+    }, 120000)
+    await exercise(...sizes)
+    clearTimeout(watchdog)
+    global.gc()
+    const memory = process.memoryUsage()
+    const growthMiB = (memory.rss - initial.rss) / 1048576
+    console.log(JSON.stringify({
+      round: ++round, elapsedMs: Math.round(performance.now() - started),
+      sync: round * sizes[0], async: round * sizes[1], workers: round * sizes[2],
+      growthMiB, ...memory
+    }))
+    assert(growthMiB <= maxGrowth, 'RSS growth exceeded configured budget')
+  } while (round < (full ? 10 : 2) || performance.now() - started < seconds * 1000)
+}

@@ -35,7 +35,7 @@ func LoadWith(dir string, opts Options) (*Package, error) {
 	if path == "" {
 		path = "."
 	}
-	args := []string{"list", "-deps", "-export", "-json=ImportPath,Name,Dir,GoFiles,CgoFiles,Export,DepOnly"}
+	args := []string{"list", "-export", "-json=ImportPath,Name,Dir,GoFiles,CgoFiles,Export"}
 	if len(opts.Tags) > 0 {
 		args = append(args, "-tags="+strings.Join(opts.Tags, ","))
 	}
@@ -53,30 +53,26 @@ func LoadWith(dir string, opts Options) (*Package, error) {
 	type listing struct {
 		ImportPath, Name, Dir, Export string
 		GoFiles, CgoFiles             []string
-		DepOnly                       bool
 	}
 	var root listing
-	files := map[string]string{}
 	dec := json.NewDecoder(bytes.NewReader(data))
-	for dec.More() {
-		var l listing
-		if err := dec.Decode(&l); err != nil {
-			return nil, fmt.Errorf("read go list: %w", err)
-		}
-		files[l.ImportPath] = l.Export
-		if !l.DepOnly {
-			if root.Name != "" {
-				return nil, fmt.Errorf("expected one Go package, found multiple")
-			}
-			root = l
-		}
+	if err := dec.Decode(&root); err != nil {
+		return nil, fmt.Errorf("expected one importable package: %w", err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("expected one Go package, found multiple")
 	}
 	if root.Name == "" || root.Name == "main" {
 		return nil, fmt.Errorf("expected an importable Go package (not package main)")
 	}
 	fset := token.NewFileSet()
 	imp := importer.ForCompiler(fset, "gc", func(name string) (io.ReadCloser, error) {
-		return os.Open(files[name])
+		// Unified Go export data includes all types reachable from this
+		// package's public API. No transitive source listing is needed.
+		if name != root.ImportPath {
+			return nil, fmt.Errorf("unexpected import %q", name)
+		}
+		return os.Open(root.Export)
 	})
 	pkg, err := imp.Import(root.ImportPath)
 	if err != nil {
