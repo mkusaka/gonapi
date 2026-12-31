@@ -100,3 +100,25 @@ Keep the exact toolchain versions and dependency checksums with each candidate.
   application's own dependencies and license separately.
 - Record any further behavior changes with concrete migration instructions.
   Obtain maintainer approval before tagging or publishing.
+
+## Compatibility update for `41353bcc`
+
+The [changes since `e6e5821`](https://github.com/mkusaka/gonapi/compare/e6e5821...41353bcc)
+require no changes to existing application signatures, compiler directives,
+CLI options, npm file lists or Node-API version. The advanced example adds
+transfer fixtures. The notice file and Promise behavior described above
+remain part of this revision.
+
+- A direct synchronous `[]byte` input can skip temporary staging when every
+  following argument is numeric or Boolean. Go still receives an owned copy.
+  Large synchronous typed-array results still use independent JavaScript
+  storage. Neither optimization extends a borrowed view's lifetime.
+- Windows release builds using the CLI's Zig backend now strip debug data at
+  the final link. Refresh any digest recorded for an older binary. The
+  measured Windows x64 comparison used Zig 0.14.1 on Linux x64. It does not
+  cover debug builds, system compilers or arbitrary native dependencies.
+
+[Native CI for this revision](https://github.com/mkusaka/gonapi/actions/runs/52845432335)
+passed on the same host and Node matrix listed above. See the
+[candidate review](candidate.md) for the separate build comparisons,
+workload results and remaining release checks.

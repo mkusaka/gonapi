@@ -7,7 +7,7 @@ are deferred. The example package version is a test input.
 ## User-visible changes
 
 The [generated callback](wrapper.md) keeps property reads and checks on
-the Node thread. An owned byte argument followed only by scalars can now
+the Node thread. A synchronous owned byte argument followed only by numeric or Boolean parameters can now
 skip an intermediate allocation. Large typed results can copy directly
 to newly allocated JavaScript storage. The [measurements](../benchmarks/README.md#hosted-comparison-at-41353bcc)
 cover records and strings as well as owned and borrowed Buffer inputs.
@@ -117,7 +117,7 @@ CLI on one build host. Native addons, generated source packages and npm
 archives each need their own evidence. Building a native addon still uses
 cgo and a C toolchain.
 
-Before distributing CLI archives, review the gonapi, bundled Node headers,
+Before distributing CLI archives, review the [CLI notices](CLI-NOTICES.txt) for gonapi, bundled Node headers,
 Go runtime and go-toml v2 notices together. The CLI links go-toml v2 and
 its module contains a separate MIT license. Keep the CLI notice inventory
 separate from the application's package notices.
@@ -132,3 +132,7 @@ starting four empty Node Workers on the same busy host took 9.48 seconds.
 Host scheduling could explain the timeout, but the control cannot rule
 out other causes. The failed run contributes no time to qualification.
 The 24-hour gate remains open.
+
+A retry with GOMAXPROCS set to two and four CPUs available to the process
+completed eight rounds in 115.320 seconds. A Worker then missed the 30-second
+startup deadline. No previous samples count toward the next attempt.

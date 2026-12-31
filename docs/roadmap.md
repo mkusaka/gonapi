@@ -12,7 +12,7 @@ requirements. A managed compiler handles the common cross-build path.
 | P2 · Compiler | Go package loading, typed intermediate representation, C and Go generation, TypeScript declarations | Basic CJS and ESM calls verified on Linux x64. Go and TypeScript negative tests check the binding surface. |
 | P3 · Conversion | Checked numeric ranges, strings, bytes, typed views, records, arrays, maps, optional fields and concrete generic aliases | [Benchmark](../benchmarks/README.md) and generated-input tests. Record paths consistently improved in the sample. String and byte rankings vary by run. |
 | P4 · Tooling | Scaffolding, configuration, diagnostics, source generation, build, watch, tests, toolchain manager and packaging | Six local CLI and example scenarios passed, including a fresh project with spaces in the name and protection for edited output. |
-| P5 · Lifecycle | Per-environment dispatch, bounded queues, class handles, cancellation and cleanup | Basic and advanced suites each passed eight tests on Node 24 Linux x64. Capacity test covers rejection at 4,096 outstanding calls and recovery. |
+| P5 · Lifecycle | Per-environment dispatch, bounded queues, class handles, cancellation and cleanup | Basic and advanced suites passed eight and eleven tests respectively on Node 24 Linux x64. Capacity test covers rejection at 4,096 outstanding calls and recovery. |
 | P6 · Distribution | Single package and per-platform npm packages with typed ESM and CJS consumers | All four target hosts passed offline installation and runtime verification. P6 complete on revision `e6e5821`. |
 | P7 · Hardening | Property tests, fuzzing, mutation testing, Gobra, workload and memory checks | The full count profile passed on Linux x64. Continuous 24-hour qualification is outstanding. See [verification](../verification/README.md). |
 | P8 · Stable release | Compatibility policy, release rehearsal, issue handling and upgrade guidance | [Release review](release.md) requires a passing matrix, continuous soak evidence, two independent builds, and approval for distribution. No public release is implied by a commit. |
@@ -113,7 +113,7 @@ The old fixture used 500 ms native waits. Under scheduling delays the work
 could finish before the parent acted. The fixture now uses waits longer
 than the whole round watchdog, checks early settlement through shared memory
 and preserves startup errors. The observed exit alone cannot identify its
-cause. The [pending Promise comparison](runtime.md#pending-promise-retention-experiment)
+cause. The [pending Promise comparison](../verification/README.md#worker-termination-with-unresolved-promises)
 led to explicit resolver ownership and cleanup. In the matched termination
 experiment total RSS growth fell from 12.88 MiB to 0.88 MiB.
 
