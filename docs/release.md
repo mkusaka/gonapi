@@ -17,6 +17,8 @@ packages and the loader on the same version.
 
 ## Candidate review
 
+See the [native preview evidence](candidate.md) for the current rehearsal.
+
 Use the [Linux qualification supervisor](../verification/qualification.md) for the continuous run. Record a failure or interruption even when the earlier samples met all count and RSS checks.
 
 1. Record the revision, dependency checksums, compiler versions, runner

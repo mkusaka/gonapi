@@ -82,7 +82,9 @@ application. Keep an owned slice when Go may retain it.
 
 ## How to inspect or revisit the decision
 
-From a checkout, generate the sample without linking.
+From a checkout, generate the sample without linking the shared library.
+The command still resolves the build environment and may compile input
+packages or download the managed compiler.
 
 ```sh
 go run ./cmd/gonapi gen -source examples/basic -out inspect

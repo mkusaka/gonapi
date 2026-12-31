@@ -136,3 +136,37 @@ now avoid staging those bytes in a separate C allocation on eligible paths.
 A later property getter still forces an input snapshot. The initial local
 timings changed direction under contention. The eliminated copy is a
 structural improvement without a measured universal latency guarantee.
+
+## Hosted comparison at 41353bcc
+
+The [Linux x64 job at 41353bcc](https://github.com/mkusaka/gonapi/actions/runs/52845432335/job/163589434258)
+recorded lower median times for gonapi in all nine cases. Both this job
+and the [earlier job at e6e5821](https://github.com/mkusaka/gonapi/actions/runs/52816715194/job/163491883792)
+used Node 24.22.3 on AMD EPYC 9V74 runners. Each job measured one process
+with nine timed batches per implementation.
+
+Times are nanoseconds per operation at `41353bcc`. Each ratio divides
+napi-go v0.1.0's median by gonapi's median within the same job. Wins count
+paired batches in which gonapi took less time at `41353bcc`.
+
+| Operation | gonapi ns | napi-go ns | Ratio 41353bcc | Ratio e6e5821 | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No-op | 97 | 116 | 1.196 | 1.216 | 9/9 |
+| Two numbers | 123 | 161 | 1.309 | 1.366 | 9/9 |
+| String 16 B | 191 | 244 | 1.277 | 1.172 | 9/9 |
+| String 1 KiB | 624 | 1,071 | 1.716 | 1.602 | 8/9 |
+| String 64 KiB | 19,565 | 31,298 | 1.600 | 1.556 | 9/9 |
+| Owned input 64 KiB | 11,920 | 14,786 | 1.240 | 0.995 | 5/9 |
+| Borrowed input 64 KiB | 5,778 | 6,059 | 1.049 | 1.061 | 9/9 |
+| Five-field input | 953 | 2,182 | 2.290 | 2.470 | 9/9 |
+| Five-field result | 817 | 2,594 | 3.175 | 2.822 | 9/9 |
+
+Record conversion favored gonapi in all nine pairs for both directions.
+Owned bytes favored gonapi in only five pairs, up from four in the
+earlier job. The absolute time for gonapi's owned input rose from 10,779
+to 11,920 ns while napi-go's rose from 10,729 to 14,786 ns. The higher
+ratio alone cannot establish an improvement between revisions.
+
+The two byte cases each take one input and return a Buffer. The paths for
+an owned slice followed by a scalar and for typed-array results require
+the [separate transfer benchmark](transfers.md).

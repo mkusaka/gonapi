@@ -17,6 +17,8 @@ requirements. A managed compiler handles the common cross-build path.
 | P7 · Hardening | Property tests, fuzzing, mutation testing, Gobra, workload and memory checks | The full count profile passed on Linux x64. Continuous 24-hour qualification is outstanding. See [verification](../verification/README.md). |
 | P8 · Stable release | Compatibility policy, release rehearsal, issue handling and upgrade guidance | [Release review](release.md) requires a passing matrix, continuous soak evidence, two independent builds, and approval for distribution. No public release is implied by a commit. |
 
+The [current candidate review](candidate.md) tracks the newer matrix, build digests, benchmark comparisons and remaining qualification work.
+
 ## Distribution checks
 
 Each target requires an actual package installation and invocation. Binary
