@@ -200,6 +200,14 @@ The Rust fixture had lower medians for seven of these cases. The Go fixture
 had lower medians for the 1 KiB identity string and borrowed Buffer.
 A ranking on this shared host cannot establish general superiority.
 
+The [2027-01-01 core-revision measurements](results/2027-01-01/README.md)
+include raw samples and exact binary digests for 17 synchronous operations
+in both interleaved and isolated modes, repeated asynchronous throughput
+and event-loop service, and startup measurements. The result supports a
+strong record-conversion improvement over napi-go, not universal domination
+of either implementation. Use the isolated and interleaved results together
+before changing a codec or claiming a performance benefit.
+
 ## Overflow arena experiment
 
 The original frame allocator uses an inline 1 KiB arena and allocates an

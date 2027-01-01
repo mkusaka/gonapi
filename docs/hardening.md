@@ -92,3 +92,12 @@ It verified Go and JavaScript tests, TypeScript checking, link diagnostics,
 the package allowlist and preservation of user-owned files. A missing toolchain
 still needs a download or prefetch; the developer, unlike the npm consumer,
 needs Go and a compatible native linker.
+
+An expanded cross-build exposed an SDK limitation: the advanced Go fixture
+imports packages that rely on Apple's resolver library. The managed Zig
+Darwin stubs do not include it. Do not change the Go DNS implementation to
+make a link pass. The release procedure independently builds that fixture
+on macOS using the system SDK, assembles it with Linux/Windows archives
+after checking the shared loader and declaration surfaces, and verifies
+the transferred packages on actual destination hosts. The simple basic
+fixture can still cross-build all four targets with managed Zig.

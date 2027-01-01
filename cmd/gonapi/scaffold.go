@@ -156,7 +156,7 @@ func scaffoldFiles(name string) (map[string]string, error) {
 		"scripts": map[string]string{
 			"build": "gonapi build", "dev": "gonapi dev", "test": "gonapi test",
 			"generate": "gonapi gen", "typecheck": "tsc --noEmit",
-			"pack:native": "gonapi pack -all",
+			"pack:native": "gonapi pack",
 		},
 		"devDependencies": map[string]string{
 			"typescript": "6.0.3", "@types/node": "24.19.5",
@@ -223,7 +223,9 @@ Write Go functions in addon.go and call them from Node.js.
 - Run npm test to test Go and JavaScript.
 - Use npm install and npm run typecheck to check the TypeScript consumer.
 - Run npm run dev to rebuild on source changes. Restart Node to load a new binary.
-- Run npm run pack:native to prepare the multi-platform npm package directories.
+- Run npm run pack:native to prepare npm package directories for the host target.
+  To distribute other targets, select them explicitly and follow the release
+  workflow. Managed Zig alone does not include every macOS SDK library.
 
 The root package is private. Inspect the generated packages before distribution.
 

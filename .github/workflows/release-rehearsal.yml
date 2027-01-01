@@ -1,0 +1,234 @@
+name: Native release rehearsal
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+  schedule:
+    - cron: '33 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOFLAGS: -trimpath
+  GOTOOLCHAIN: local
+  CANDIDATE_VERSION: 0.1.0-preview.0
+
+jobs:
+  addons:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Cross-build actual package archives
+        run: |
+          go build -trimpath -o .gonapi-rehearsal ./cmd/gonapi
+          ./.gonapi-rehearsal toolchain install
+          bash tests/rehearse-linux.sh "$PWD/.gonapi-rehearsal" "$CANDIDATE_VERSION"
+          node tests/cross.cjs .gonapi-pack-basic
+          ./.gonapi-rehearsal build -compiler zig -cache=false -target win32-x64 -source examples/basic -out .gonapi-win-single
+          node tests/cross.cjs .gonapi-pack-basic .gonapi-win-single/addon.node
+          node - <<'NODE'
+          const { execFileSync } = require('node:child_process')
+          const { writeFileSync, readFileSync } = require('node:fs')
+          const run = (bin, args) => execFileSync(bin, args, { encoding: 'utf8' }).trim()
+          const zig = readFileSync('internal/toolchain/toolchain.go', 'utf8').match(/const ZigVersion = "([0-9.]+)"/)[1]
+          const evidence = {
+            revision: run('git', ['rev-parse', 'HEAD']),
+            goVersion: run('go', ['env', 'GOVERSION']),
+            nodeVersion: process.version,
+            npmVersion: run('npm', ['--version']),
+            zigVersion: zig,
+            version: process.env.CANDIDATE_VERSION
+          }
+          writeFileSync('.gonapi-linux/build.json', JSON.stringify(evidence, null, 2) + '\n')
+          NODE
+      - name: Compare independent build and archive digests
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/gonapi-repro" HEAD
+          export GOCACHE="$RUNNER_TEMP/gonapi-go-repro"
+          export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/gonapi-zig-repro"
+          cli="$PWD/.gonapi-rehearsal"
+          evidence="$PWD/.gonapi-linux"
+          cd "$RUNNER_TEMP/gonapi-repro"
+          bash tests/rehearse-linux.sh "$cli" "$CANDIDATE_VERSION"
+          for manifest in basic/archives.json advanced-linux/archives.json advanced-loader/loader.json; do
+            cmp "$evidence/$manifest" ".gonapi-linux/$manifest"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-linux
+          path: .gonapi-linux/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  addons-darwin:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build SDK-dependent Darwin archive with system compiler
+        shell: bash
+        run: |
+          go build -trimpath -o .gonapi-rehearsal ./cmd/gonapi
+          bash tests/rehearse-darwin.sh "$PWD/.gonapi-rehearsal" "$CANDIDATE_VERSION"
+          node - <<'NODE'
+          const { execFileSync } = require('node:child_process')
+          const { writeFileSync } = require('node:fs')
+          const run = (bin, args) => execFileSync(bin, args, { encoding: 'utf8' }).trim()
+          const evidence = {
+            revision: run('git', ['rev-parse', 'HEAD']),
+            goVersion: run('go', ['env', 'GOVERSION']),
+            nodeVersion: process.version,
+            npmVersion: run('npm', ['--version']),
+            clangVersion: run('clang', ['--version']).split('\n')[0],
+            sdkVersion: run('xcrun', ['--show-sdk-version']),
+            version: process.env.CANDIDATE_VERSION
+          }
+          writeFileSync('.gonapi-darwin/build.json', JSON.stringify(evidence, null, 2) + '\n')
+          NODE
+          git worktree add --detach "$RUNNER_TEMP/gonapi-repro" HEAD
+          export GOCACHE="$RUNNER_TEMP/gonapi-go-repro"
+          cli="$PWD/.gonapi-rehearsal"
+          evidence="$PWD/.gonapi-darwin"
+          cd "$RUNNER_TEMP/gonapi-repro"
+          bash tests/rehearse-darwin.sh "$cli" "$CANDIDATE_VERSION"
+          cmp "$evidence/advanced-darwin/archives.json" .gonapi-darwin/advanced-darwin/archives.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-darwin
+          path: .gonapi-darwin/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  assemble:
+    needs: [addons, addons-darwin]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-linux
+          path: .gonapi-linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-darwin
+          path: .gonapi-darwin
+      - name: Assemble exact archives without repacking
+        run: |
+          node --test tests/assemble.test.cjs
+          mkdir .gonapi-archives
+          cp -a .gonapi-linux/basic .gonapi-archives/basic
+          node - <<'NODE'
+          const assert = require('node:assert/strict')
+          const { writeFileSync } = require('node:fs')
+          const linux = require('./.gonapi-linux/build.json')
+          const darwin = require('./.gonapi-darwin/build.json')
+          for (const key of ['revision', 'goVersion', 'version']) assert.equal(linux[key], darwin[key])
+          writeFileSync('.gonapi-archives/build.json', JSON.stringify({ ...linux, darwin }, null, 2) + '\n')
+          NODE
+          node tests/assemble.cjs .gonapi-linux/advanced-loader .gonapi-archives/advanced \
+            .gonapi-linux/advanced-linux .gonapi-darwin/advanced-darwin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-addons
+          path: .gonapi-archives/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: go.sum
+      - name: Rebuild versioned CLI archives and compare their bytes
+        run: python3 verification/release_cli.py --version "v$CANDIDATE_VERSION" --out .gonapi-cli-archives
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-cli
+          path: .gonapi-cli-archives/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  consumers:
+    needs: [assemble, cli]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        node: [22, 24]
+        include:
+          - os: ubuntu-24.04
+            node: 26
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-addons
+          path: .gonapi-archives
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-cli
+          path: .gonapi-cli-archives
+      - run: node tests/release-cli.cjs .gonapi-cli-archives
+      - name: Validate archive manifest revision
+        run: node -e "const b=require('./.gonapi-archives/build.json');if(b.revision!==process.env.GITHUB_SHA||b.version!==process.env.CANDIDATE_VERSION)process.exit(1)"
+      - name: Install and exercise the exact cross-built archives
+        run: |
+          npm install --no-save --no-audit --no-fund --ignore-scripts --package-lock=false typescript@6.0.3 @types/node@24.19.5
+          node tests/platform.cjs --archives .gonapi-archives/basic .gonapi-archives/advanced

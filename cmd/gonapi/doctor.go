@@ -251,6 +251,17 @@ func compilerExecutable(cc string) string {
 	return strings.Fields(cc)[0]
 }
 
+const darwinSDKHint = "Build on macOS with -compiler system and a supported Apple SDK, or provide a compatible custom cross-compiler and properly licensed SDK."
+
+// The toolchain executable and version probe cannot establish SDK/linker
+// availability. In particular, the pinned managed Zig distribution omits
+// some Darwin system libraries required by ordinary Go packages.
+func checkDarwinSDK(target toolchain.Target, zig bool, report *doctorReport) {
+	if target.OS == "darwin" && (zig || runtime.GOOS != "darwin") {
+		report.add("darwin-sdk", "warning", target.ID, "A compatible macOS SDK and linker are required. Managed Zig alone may not supply system libraries such as libresolv.", "Use doctor -check to validate linking. "+darwinSDKHint)
+	}
+}
+
 func checkCompiler(ctx context.Context, spec commandOptions, target toolchain.Target, report *doctorReport) {
 	o := spec.build
 	// Inspect the cache without downloading anything, even for online builds.
@@ -263,6 +274,7 @@ func checkCompiler(ctx context.Context, spec commandOptions, target toolchain.Ta
 				status = "error"
 			}
 			report.add("compiler", status, target.ID, "The managed Zig distribution is not cached.", "An online build can fetch it automatically. Run gonapi toolchain install before going offline.")
+			checkDarwinSDK(target, true, report)
 			if _, err := exec.LookPath("tar"); err != nil {
 				report.add("tar", "error", target.ID, "tar is unavailable for extracting the managed Zig distribution.", "Install tar or point GONAPI_ZIG at an independently trusted Zig distribution.")
 			}
@@ -287,6 +299,7 @@ func checkCompiler(ctx context.Context, spec commandOptions, target toolchain.Ta
 		return
 	}
 	if strings.Contains(cc, " cc -target ") {
+		checkDarwinSDK(target, true, report)
 		raw, err := probeCommand(ctx, spec.root, nil, path, "version")
 		v := strings.TrimSpace(string(raw))
 		if err != nil || v == "" {
@@ -308,6 +321,7 @@ func checkCompiler(ctx context.Context, spec commandOptions, target toolchain.Ta
 		}
 		report.add("compiler", status, target.ID, message, hint)
 	} else {
+		checkDarwinSDK(target, false, report)
 		if _, err := probeCommand(ctx, spec.root, nil, path, "--version"); err != nil {
 			report.add("compiler", "warning", target.ID, "The selected system compiler exists but its version probe was unsuccessful.", "Use doctor -check to confirm that it can link the target.")
 		} else {
@@ -334,7 +348,11 @@ func probeBuild(ctx context.Context, spec commandOptions, report *doctorReport) 
 			if !spec.json && !spec.quiet {
 				fmt.Fprintln(os.Stderr, err)
 			}
-			report.add("link", "error", t.ID, "The configured project failed to build and link.", "Run gonapi build for the compiler diagnostic and check dependencies, source signatures and toolchain support.")
+			hint := "Run gonapi build for the compiler diagnostic and check dependencies, source signatures and toolchain support."
+			if t.OS == "darwin" {
+				hint += " " + darwinSDKHint
+			}
+			report.add("link", "error", t.ID, "The configured project failed to build and link.", hint)
 			continue
 		}
 		report.add("link", "ok", t.ID, "The configured project linked successfully.", "")

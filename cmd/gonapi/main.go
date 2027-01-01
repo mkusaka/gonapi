@@ -20,7 +20,7 @@ import (
 const help = `gonapi <command> [flags]
   new DIR | init       scaffold a Go and Node project or configure this directory
   build | gen | dev    compile, emit wrappers only, or rebuild on changes
-  pack                 emit main and per-target npm packages
+  pack                 emit main and per-target npm packages (host or configured targets)
   test | explain       test Go and built JS, or print the API
   doctor | version     check development readiness or show version
   toolchain install    fetch and verify the managed Zig compiler

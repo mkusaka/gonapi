@@ -113,6 +113,12 @@ requires tar. Use `gonapi toolchain install` to prefetch, `-compiler zig` to
 force Zig or `-compiler system` to use your configured compiler. For offline
 work, populate the Go module cache and toolchain first, then pass `-offline`.
 Dependencies requiring additional native libraries may need a custom sysroot.
+Managed Zig's Darwin SDK coverage is incomplete: Go packages using even
+ordinary `fmt` or `os` can require a system library missing from its bundled
+stubs. Use a native macOS host with the system Apple SDK for those targets,
+or an appropriately configured and licensed SDK cross toolchain. Follow the
+[multi-host packaging procedure](docs/packaging.md#multi-host-packaging-when-the-macos-sdk-is-required)
+to combine verified archives without changing Go networking semantics.
 
 | Command | Result |
 | --- | --- |
@@ -122,7 +128,8 @@ Dependencies requiring additional native libraries may need a custom sysroot.
 | `gonapi build -emit-c` | Build a single package and preserve generated sources |
 | `gonapi dev` | Rebuild on source, local dependency and workspace changes |
 | `gonapi test` | Run Go tests, build and run Node tests |
-| `gonapi pack -all` | Prepare a loader and per-platform package directories |
+| `gonapi pack` | Prepare a loader and configured or explicitly selected platform packages (host by default) |
+| `gonapi pack -all` | Build all supported targets when the required toolchains are available |
 | `gonapi clean -out dist` | Remove an unchanged output directory |
 
 The watcher reads project configuration and discovers local dependencies.

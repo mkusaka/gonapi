@@ -306,6 +306,9 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 			}
 			p, err := compiler.LoadWithContext(ctx, o.Source, compiler.Options{ImportPath: o.Import, Include: o.Include, Tags: o.Tags, Env: env, CacheIdentity: zig != ""})
 			if err != nil {
+				if hint := nativeLinkHint(t.ID, env, err.Error()); hint != "" {
+					return fmt.Errorf("%s: %w\n%s", t.ID, err, hint)
+				}
 				return fmt.Errorf("%s: %w", t.ID, err)
 			}
 			packages[i] = p
@@ -449,6 +452,19 @@ func releaseFlags(target string, env []string) string {
 	return flags
 }
 
+func nativeLinkHint(target string, env []string, diagnostic string) string {
+	if !strings.HasPrefix(target, "darwin-") {
+		return ""
+	}
+	for _, setting := range env {
+		if strings.HasPrefix(setting, `CC="`) && strings.Contains(setting, `" cc -target `) &&
+			(strings.Contains(diagnostic, "unable to find dynamic system library") || strings.Contains(diagnostic, "framework not found")) {
+			return "managed Zig does not include every macOS SDK library; build this target on macOS with -compiler system or use a properly licensed SDK and custom cross-compiler"
+		}
+	}
+	return ""
+}
+
 func (o Options) native(ctx context.Context, target string, env []string, files map[string][]byte, out string) error {
 	tmp, err := reservePackage(o.Source, target)
 	if err != nil {
@@ -477,7 +493,11 @@ func (o Options) native(ctx context.Context, target string, env []string, files 
 	var diag bytes.Buffer
 	cmd.Stderr = &diag
 	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("build native module: %w\n%s", err, diag.String())
+		message := diag.String()
+		if hint := nativeLinkHint(target, env, message); hint != "" {
+			return fmt.Errorf("build native module: %w\n%s\n%s", err, message, hint)
+		}
+		return fmt.Errorf("build native module: %w\n%s", err, message)
 	}
 	// Zig can supply ELF DWARF even when Go strips its own symbols. Use
 	// the same toolchain for postprocessing, including on non-Linux hosts.

@@ -41,10 +41,18 @@ jobs:
           git ls-files -z '*.go' | xargs -0 gofmt -l > "$RUNNER_TEMP/format"
           cat "$RUNNER_TEMP/format"
           test ! -s "$RUNNER_TEMP/format"
-      - name: Test qualification supervisor
-        run: python3 -B verification/test_qualify.py
+      - name: Test qualification supervisor and archive reproducibility
+        run: |
+          python3 -B verification/test_qualify.py
+          python3 -B verification/release_cli.py --self-test
       - run: go vet ./...
       - run: go test -race -count=1 ./...
+      - name: Check native arena properties under sanitizers
+        run: |
+          cc -std=c11 -O1 -g -fsanitize=address,undefined -I internal/codegen/assets verification/arena.c -o "$RUNNER_TEMP/arena-check"
+          "$RUNNER_TEMP/arena-check"
+          ulimit -c 0
+          python3 -B verification/arena_mutation.py
       - name: Mutation testing
         env:
           FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '60' || '5' }}
@@ -74,10 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
-        node: [24]
+        node: [22, 24]
         include:
-          - os: ubuntu-24.04
-            node: 22
           - os: ubuntu-24.04
             node: 26
     steps:
@@ -96,12 +102,18 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: go run ./cmd/gonapi build -source ./examples/basic -out ./dist
-      - run: node --test tests/basic.test.cjs tests/properties.cjs
-      - name: Compare napi-go throughput
+      - run: node --test tests/basic.test.cjs tests/properties.cjs tests/benchwork.cjs
+      - name: Compare native boundary throughput and asynchronous latency
         if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
         run: |
           (cd benchmarks/baseline && go build -trimpath -buildmode=c-shared -ldflags='-s -w' -o ../baseline.node .)
-          node benchmarks/run.cjs benchmarks/baseline.node
+          rustup toolchain install 1.101.0 --profile minimal
+          (cd benchmarks/napi-rs && cargo +1.101.0 build --release --locked)
+          cp benchmarks/napi-rs/target/release/libgonapi_napi_rs_benchmark.so benchmarks/napi-rs.node
+          node benchmarks/run.cjs napi-go=benchmarks/baseline.node napi-rs=benchmarks/napi-rs.node
+          node benchmarks/async.cjs
+          node benchmarks/async.cjs napi-go=benchmarks/baseline.node
+          node benchmarks/async.cjs napi-rs=benchmarks/napi-rs.node
       - name: Type-check published declarations
         shell: bash
         run: |
@@ -112,32 +124,28 @@ jobs:
           go run ./cmd/gonapi pack -source ./examples/basic -out ./npm
           node tests/platform.cjs
       - name: Worker teardown and memory smoke test
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        if: matrix.node == 24
         run: node --expose-gc verification/stress.cjs
       - name: Check package paths and Linux build reproducibility
         run: node verification/artifacts.cjs
       - name: Advanced bindings
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        shell: bash
         run: |
           go run ./cmd/gonapi build -source ./examples/advanced -out ./dist-advanced
           node --expose-gc tests/advanced.cjs
           node tests/promise.cjs
-          ./node_modules/.bin/tsc --strict --noEmit --types node --target es2022 --module nodenext tests/advanced.ts
+          node node_modules/typescript/bin/tsc --strict --noEmit --types node --target es2022 --module nodenext tests/advanced.ts
       - name: End-to-end examples
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        if: matrix.node == 24
         run: node --test tests/examples.test.cjs
-      - name: Cross-compile four native modules
-        if: >-
-          matrix.os == 'ubuntu-24.04' && matrix.node == 24 &&
-          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        timeout-minutes: 25
+      - name: Fresh project onboarding
+        if: matrix.node == 24
+        env:
+          GONAPI_E2E: 1
+        run: go test ./cmd/gonapi -run TestOnboardingE2E
+      - name: Verify opt-in native reuse and link-only invalidation
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        shell: bash
         run: |
-          go run ./cmd/gonapi pack -compiler zig -all -source examples/basic -out npm-cross
-      - name: Rebuild Windows x64 and compare standalone and packaged binaries
-        if: >-
-          matrix.os == 'ubuntu-24.04' && matrix.node == 24 &&
-          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        timeout-minutes: 10
-        run: |
-          go run ./cmd/gonapi build -compiler zig -target win32-x64 -source examples/basic -out npm-check-win
-          node tests/cross.cjs npm-cross npm-check-win/addon.node
+          go build -trimpath -o "$RUNNER_TEMP/gonapi-cache" ./cmd/gonapi
+          node tests/cache.cjs "$RUNNER_TEMP/gonapi-cache"

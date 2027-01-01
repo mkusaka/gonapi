@@ -10,9 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mkusaka/gonapi/internal/pack"
-	"time"
+	"github.com/mkusaka/gonapi/internal/toolchain"
 )
 
 func writeFile(t *testing.T, path, content string) {
@@ -52,13 +53,22 @@ func TestFullScaffold(t *testing.T) {
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Name != "@example/demo" || !manifest.Private || manifest.Scripts["test"] != "gonapi test" {
+	if manifest.Name != "@example/demo" || !manifest.Private || manifest.Scripts["test"] != "gonapi test" ||
+		manifest.Scripts["pack:native"] != "gonapi pack" {
 		t.Fatalf("unexpected manifest: %+v", manifest)
 	}
 	cwd, _ := os.Getwd()
 	spec, err := parseOptions("build", nil, cwd)
 	if err != nil || spec.build.Meta.Name != "@example/demo" {
 		t.Fatalf("scaffold config: %+v %v", spec, err)
+	}
+	host, err := toolchain.Parse(toolchain.Host())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err = parseOptions("pack", nil, cwd)
+	if err != nil || len(spec.targets) != 1 || spec.targets[0].ID != host.ID {
+		t.Fatalf("scaffold pack must default to the host: %+v %v", spec.targets, err)
 	}
 	if err := run(t.Context(), []string{"init"}); err == nil {
 		t.Fatal("overwrote config")
@@ -343,6 +353,7 @@ func TestOnboardingE2E(t *testing.T) {
 		{"build", "-quiet"},
 		{"doctor", "-offline", "-check", "-json"},
 		{"test", "-offline", "-quiet"},
+		{"pack", "-offline", "-quiet"},
 	} {
 		if err := run(t.Context(), args); err != nil {
 			t.Fatalf("%s: %v", args[0], err)
@@ -350,6 +361,22 @@ func TestOnboardingE2E(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join("..", "dist", "addon.node")); err != nil {
 		t.Fatal(err)
+	}
+	host, err := toolchain.Parse(toolchain.Host())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join("..", "npm", host.ID, "addon.node")); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join("..", "npm", "main", "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loader struct{ OptionalDependencies map[string]string }
+	if err := json.Unmarshal(manifest, &loader); err != nil ||
+		len(loader.OptionalDependencies) != 1 || loader.OptionalDependencies["@example/onboarding-"+host.ID] == "" {
+		t.Fatalf("host-default package manifest did not select one target: %v", err)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -470,6 +497,28 @@ func TestDoctorManagedCacheMiss(t *testing.T) {
 		if len(report.Checks) == 0 || report.Checks[0].Code != "compiler" || report.Checks[0].Status != want {
 			t.Fatalf("unexpected uncached compiler state: offline %v; %+v", offline, report)
 		}
+	}
+}
+
+func TestDoctorDarwinSDKCaveat(t *testing.T) {
+	darwin, err := toolchain.Parse("darwin-arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linux, err := toolchain.Parse("linux-x64-gnu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := newDoctorReport()
+	checkDarwinSDK(linux, true, &report)
+	if len(report.Checks) != 0 {
+		t.Fatal("SDK caveat is Darwin-specific")
+	}
+	checkDarwinSDK(darwin, true, &report)
+	if !report.Ready || len(report.Checks) != 1 || report.Checks[0].Code != "darwin-sdk" ||
+		report.Checks[0].Target != darwin.ID || report.Checks[0].Status != "warning" ||
+		!strings.Contains(report.Checks[0].Hint, "-compiler system") {
+		t.Fatalf("unexpected SDK caveat: %+v", report)
 	}
 }
 

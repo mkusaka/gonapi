@@ -20,9 +20,10 @@ npm run typecheck
 The scaffold includes a Go module, the sample Go function, a Go unit test,
 a CommonJS integration test, a TypeScript declaration consumer,
 a TypeScript configuration, npm scripts, ignore rules and a short README.
-The npm package at the project root is private. Generated package directories
-have the configured public package metadata. Choose the actual application
-license and notices separately before distribution.
+The npm package at the project root is private. Run npm run pack:native
+to prepare the host's main and platform npm directories. Generated package
+directories have the configured public package metadata. Choose the actual
+application license and notices separately before distribution.
 
 Supply the Go module and npm name independently. Omit the flags to infer
 a local example module and an npm name from the new directory. The command
@@ -112,6 +113,14 @@ uses normal build semantics, including the source directory's temporary
 build reservation and, unless offline, permitted dependency downloads.
 It may execute application initialization when loading a host addon.
 It provides stronger evidence than checking a compiler's version.
+
+For a Darwin target, finding Zig does not prove that it can link a Go
+addon. Go 1.27.5 ordinary packages can require system libraries such as
+libresolv that are absent from the managed Zig 0.14.1 SDK stubs. Doctor
+warns when a Darwin build uses Zig or a foreign-host compiler. Use
+`doctor -check` to verify the actual link. Prefer a Darwin host with a
+supported Apple SDK and `-compiler system` for that target. Custom cross
+toolchains require their own compatible, properly licensed SDK.
 
 ## Configure a monorepo
 
@@ -233,7 +242,7 @@ roots can include sibling modules before their imports become valid.
 
 ```sh
 gonapi toolchain install
-gonapi pack -all -compiler zig -offline
+gonapi pack -target linux-x64-gnu,linux-arm64-gnu,win32-x64 -compiler zig -offline
 gonapi build -compiler zig -cache
 gonapi build -compiler zig -cache=false
 ```
@@ -248,6 +257,25 @@ takes precedence. The managed Linux target requests the glibc 2.28
 toolchain baseline; qualify the actual native output on the supported
 deployment systems.
 
+These compiler choices are not a guarantee of cross-linking every target.
+Build the Darwin package on its matching macOS host and stage it in a
+separate output:
+
+```sh
+gonapi pack -target darwin-arm64 -compiler system -cache=false -offline
+```
+
+Keep package names, versions and exported API identical across the
+different target builds. The main package for distribution must advertise
+all the native dependencies, not just the last subset built. Follow the
+[release rehearsal](release.md#release-rehearsal-artifacts) for the
+multi-host archive procedure. Generation-only builds can produce the
+full-target loader without final native linking, but still need Go to
+resolve and compile export data; SDK-dependent packages may need a suitable
+compiler at that stage. Never distribute generation-only platform directories
+as native packages. For a local host-only package, use gonapi pack (or
+select the host explicitly when configuration lists multiple targets).
+
 Enable build.cache or pass -cache to request reuse of unchanged
 generated output from an eligible managed Zig development build with a
 pure Go dependency graph. Debug builds, generation-only runs and graphs
@@ -258,6 +286,8 @@ not a global artifact cache. A build can miss or decline reuse, and
 hit or a declined cache request. The output ownership checks remain
 in effect, and doctor -check always performs a fresh link probe.
 Leave reuse disabled for independent release builds and qualification.
+On a Darwin host, use the system compiler and disable reuse if the
+managed Zig distribution cannot link the selected source.
 
 ## Rebuild while editing
 

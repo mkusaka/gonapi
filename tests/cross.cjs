@@ -12,11 +12,13 @@ const { homedir } = require('node:os')
 const root = resolve(process.argv[2] || 'npm-cross')
 // Optional second artifact from a standalone managed Zig build of the same
 // source. Compare the entire PE image, including linker metadata.
-const standalone = process.argv[3]
+const standalone = process.argv[3] === '--targets' ? undefined : process.argv[3]
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const manifest = id => JSON.parse(readFileSync(join(root, id, 'package.json'), 'utf8'))
 const main = manifest('main')
-const targets = ['linux-x64-gnu', 'linux-arm64-gnu', 'darwin-arm64', 'win32-x64']
+const all = ['linux-x64-gnu', 'linux-arm64-gnu', 'darwin-arm64', 'win32-x64']
+const targets = process.argv[3] === '--targets' ? process.argv[4].split(',') : all
+assert(targets.length > 0 && new Set(targets).size === targets.length && targets.every(id => all.includes(id)))
 assert.equal(main.engines.node, '>=22')
 assert.equal(Object.keys(main.optionalDependencies).length, targets.length)
 for (const id of targets) {

@@ -39,3 +39,15 @@ func TestMultiTargetAutoUsesManagedCompiler(t *testing.T) {
 		}
 	}
 }
+
+func TestDarwinSDKHint(t *testing.T) {
+	env := []string{`CC="/managed/zig" cc -target aarch64-macos`}
+	if nativeLinkHint("darwin-arm64", env, "unable to find dynamic system library 'resolv'") == "" {
+		t.Fatal("missing managed macOS SDK guidance")
+	}
+	if nativeLinkHint("darwin-arm64", nil, "unable to find dynamic system library 'resolv'") != "" ||
+		nativeLinkHint("linux-x64-gnu", env, "unable to find dynamic system library 'resolv'") != "" ||
+		nativeLinkHint("darwin-arm64", env, "other compile error") != "" {
+		t.Fatal("unrelated error should not imply a managed macOS SDK limitation")
+	}
+}
