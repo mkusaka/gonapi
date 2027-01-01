@@ -102,6 +102,18 @@ anonymous RSS measurements. Only change the implementation after attributing
 the growth; keep the original failure or interruption and requalify any
 modified candidate. Do not substitute a relaxed budget or combined durations.
 
+After 2,269 complete rounds (13,150.977 seconds), the process remained
+running. It had processed 2.269 billion synchronous calls, 226.9 million
+Promise results and 226,900 Worker terminations. Peak growth reached
+157.08984375 MiB, with successive 100-round block medians rising roughly
+four to six MiB per block while the main JS heap median stayed near 7.44
+MiB. This is a material stability concern: continuation at this slope
+would exceed the limit before 24 hours. To avoid disturbing qualification,
+isolated controls can run on a separate CI diagnostic branch in parallel.
+The measurement alone cannot identify which workload or allocator owns the
+retained memory. The current run still provides no duration credit until
+it has passed, including successful exit and input checks.
+
 ## First expanded candidate (superseded)
 
 The expanded implementation is at commit
