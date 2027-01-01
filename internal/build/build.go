@@ -440,12 +440,15 @@ func reservePackage(source, target string) (string, error) {
 // Zig parses -Wl options after regular compiler arguments. Keep the final
 // COFF link stripped even when cgo supplies -g after Go's initial -s flag.
 // A PDB generated from temporary object paths can vary between builds.
+// Independent cold Go/Zig caches can also produce different Go link build
+// IDs. Omit that marker only for the managed Windows release; otherwise
+// the PE reproducible timestamp hashes a varying Go build ID.
 func releaseFlags(target string, env []string) string {
 	const flags = "-ldflags=-s -w"
 	if strings.HasPrefix(target, "win32-") {
 		for _, setting := range env {
 			if strings.HasPrefix(setting, `CC="`) && strings.Contains(setting, `" cc -target `) {
-				return flags + " -extldflags=-Wl,--strip-all,-Brepro"
+				return flags + " -buildid= -extldflags=-Wl,--strip-all,-Brepro"
 			}
 		}
 	}

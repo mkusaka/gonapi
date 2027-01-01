@@ -71,6 +71,29 @@ for (const id of targets) {
       assert.equal(bin.readUInt32LE(pe), 0x4550)
       assert.equal(bin.readUInt16LE(pe + 4), 0x8664)
       assert(bin.readUInt16LE(pe + 22) & 0x2000)
+      // Managed Zig Windows release builds omit the varying Go link ID,
+      // strip CodeView/debug data and retain the deterministic PE marker.
+      assert(!bin.includes(Buffer.from('\xff Go build ID:', 'latin1')), 'unexpected Go link build ID')
+      const opt = pe + 24
+      assert.equal(bin.readUInt16LE(opt), 0x20b)
+      const sectionCount = bin.readUInt16LE(pe + 6)
+      const sectionTable = opt + bin.readUInt16LE(pe + 20)
+      const debugDirectory = opt + 112 + 6 * 8
+      const debugRVA = bin.readUInt32LE(debugDirectory), debugSize = bin.readUInt32LE(debugDirectory + 4)
+      assert(debugSize > 0 && debugSize % 28 === 0, 'missing reproducible PE debug-directory marker')
+      let debugOffset
+      for (let i = 0; i < sectionCount; i++) {
+        const row = sectionTable + 40 * i
+        const name = bin.subarray(row, row + 8).toString('latin1').replace(/\0+$/, '')
+        assert(!/^\.(?:z?debug)/.test(name), 'unexpected PE debug section')
+        const rva = bin.readUInt32LE(row + 12), size = bin.readUInt32LE(row + 16), raw = bin.readUInt32LE(row + 20)
+        if (debugRVA >= rva && debugRVA + debugSize <= rva + size) debugOffset = raw + debugRVA - rva
+      }
+      assert.notEqual(debugOffset, undefined)
+      const debugTypes = []
+      for (let i = debugOffset; i < debugOffset + debugSize; i += 28) debugTypes.push(bin.readUInt32LE(i + 12))
+      assert(debugTypes.includes(16), 'missing IMAGE_DEBUG_TYPE_REPRO')
+      assert(!debugTypes.includes(2), 'unexpected CodeView debug metadata')
       if (standalone) {
         const packedHash = sha256(bin)
         const standaloneHash = sha256(readFileSync(resolve(standalone)))
