@@ -2,6 +2,53 @@
 
 ## Current engineering candidate
 
+The production code and release verification workflow at
+[`5ae6b05b59f0`](https://github.com/mkusaka/gonapi/commit/5ae6b05b59f07526e68758369c176a452a1399f1b704044e03a78a9e0e90a02c)
+include the narrowly scoped Windows managed release-link reproducibility fix.
+The [diagnostic branch baseline](https://github.com/mkusaka/gonapi/actions/runs/53113240315)
+reproduced the failure with fully independent Go and Zig caches. All PE code
+and data outside the optional build ID and PE reproducible-build metadata
+matched; a local pair differed in 86 bytes. Removing the optional Go linker
+ID in that target's stripped release mode, retaining `--strip-all,-Brepro`,
+made the [patched diagnostic](https://github.com/mkusaka/gonapi/actions/runs/53113873990)
+pass byte-identical default-versus-cold and independent cold/cold native
+archive comparisons. Go module metadata and the Node-API registration entry
+remain intact. Debug and other target builds retain their prior linker flags.
+The actual Windows host must still execute the exact transferred archive.
+See [design](design.md#repeated-cross-build-measurements).
+
+| Gate | Evidence | Status |
+| --- | --- | --- |
+| Native CI | [Run 53114492525](https://github.com/mkusaka/gonapi/actions/runs/53114492525) | Awaiting final revision matrix |
+| Lifecycle count profile | [Run 53114492629](https://github.com/mkusaka/gonapi/actions/runs/53114492629) | Passed |
+| Archive reproduction and actual destination consumers | [Run 53114492555](https://github.com/mkusaka/gonapi/actions/runs/53114492555) | Awaiting full final rehearsal |
+| Continuous qualification | [Supervisor](../verification/qualification.md) | Restarted 2027-01-01 08:43:35 UTC on exact new candidate; still open |
+| Publication | No tag, GitHub release or npm upload | Deferred |
+
+All 72 qualification input files were read again from this exact commit and
+verified against the exported source. The source manifest is now
+`041be77d3dcdfb6095e794a94864c7b80d4eacdc9ecee61a9a6f33cd6ec2521b`.
+The primary and two independently populated native build caches and source
+copies produced the same Linux x64 basic binary as the preceding candidate.
+Each independent copy passed the npm file-allowlist and Node result checks.
+
+| Item | SHA-256 |
+| --- | --- |
+| Primary and both independent Linux x64 basic addons | `cadb870c5d69e4fee90119a45939c1b8d5d62ba8eeda08f950304ffbd970536c` |
+| Primary package manifest | `35e362bea7827619d938f70df3181e6eac7aae8ef8637d5a8ac20bac964cf525` |
+| Qualification supervisor | `8b7dbae86d34e9ba0a1b1463fdce6d9715fc2b1166cdff3832407ff25c77631f` |
+
+The exact revision's hosted count profile passed ten rounds (10 million sync,
+one million promises and 1,000 Worker terminations) in 15.293 s, with
+50.08203125 MiB peak RSS growth and 50.06640625 MiB final growth. Transcript
+SHA-256: `986c42efe3682a48a31d5167b419bd715de657bcc5bba6892d4185aa7dc1b1a0`.
+The native binary is unchanged, but the source manifest changed; therefore
+the 24-hour supervisor was restarted with `GOMAXPROCS=2` for the new revision.
+Only the new uninterrupted process and its successful final result can close
+the duration gate.
+
+## First expanded candidate (superseded)
+
 The expanded implementation is at commit
 [`272df4bc9d29`](https://github.com/mkusaka/gonapi/commit/272df4bc9d2976d47bc3995e47f188b9b341da893dc2f0a25fd654f3b20e374c).
 This review is for the code and workflows at that revision. Later documentation
@@ -25,7 +72,7 @@ migration, existing Go asset reuse and the multi-host Apple SDK boundary.
 | Native CI | [Run 53111986824](https://github.com/mkusaka/gonapi/actions/runs/53111986824) | Passed all 11 jobs after test-only fixes |
 | Lifecycle count profile | [Run 53111265149](https://github.com/mkusaka/gonapi/actions/runs/53111265149) | Passed (10 million sync, one million Promise results, 1,000 Worker terminations) |
 | Independent archive and destination rehearsal | [Run 53111986782](https://github.com/mkusaka/gonapi/actions/runs/53111986782) | Darwin and CLI independent builds passed; Windows archive mismatch in Linux managed lane; transferred consumer matrix not reached |
-| Continuous qualification | [Supervisor](../verification/qualification.md) | Started 2027-01-01 08:14:22 UTC; open until successful 24-hour exit and transcript validation |
+| Continuous qualification | [Supervisor](../verification/qualification.md) | Started 2027-01-01 08:14:22 UTC; interrupted for a source revision change; no duration credit |
 | Publication | No tag, release or npm upload | Deferred |
 
 The hosted lifecycle count run took 20.965 s, with peak RSS growth of
@@ -77,12 +124,15 @@ execution checks. The primary also passed the count profile in 79.290 s with
 40.44140625 MiB peak sampled RSS growth. Its count transcript digest was
 `d9f58fc49032674f4307275ea90eaf05978ae956a923d50a906e6600a07411d4`.
 
-The continuous supervisor is running with `GOMAXPROCS=2` on the matching
-primary binary. The execution host is not a guaranteed dedicated persistent
-runner. Loss of its process or evidence is not a successful qualification.
-The original qualification record must attest to the matching binary, single
-process lifetime and the normal successful exit. No partial run can be
-combined with another attempt.
+The continuous supervisor ran with `GOMAXPROCS=2` on the matching primary
+binary. This attempt was deliberately interrupted after the Windows release
+linker source change was approved and merged. The last complete record covered
+265 rounds, with 265 million sync results, 26.5 million Promise results,
+26,500 Worker terminations, 1,644.984 seconds elapsed, and 62.3046875 MiB peak
+sampled RSS growth. The supervised command was interrupted without a successful
+result file or exit. The run is incomplete and contributes no duration to the
+new exact-source qualification. The execution host is not guaranteed persistent.
+No partial run can be combined with another attempt.
 
 ### Performance observations
 
