@@ -72,3 +72,57 @@ zero. Keep that independent host/exit record. This check replays the original
 full-day log and budget rules, ties the start, process and result records to
 the same candidate, and does not credit incomplete, merged or counts-only
 runs. Unknown metadata fields and out-of-deadline transcripts fail closed. No output files are written.
+
+## Independently recheck local observer evidence
+
+For an observed attempt, keep the whole directory: `run/` containing the
+four supervisor files, `observer-start.json`, `host-observations.jsonl`,
+`observer-result.json` and the supervisor stdout and stderr. Independently
+record the candidate pins and the actual observer script's SHA-256 before
+launch. An observer copy is retained in `observe_qualification.py`; match
+its digest to that independent record without substituting a rewritten
+observer. The observer is supplementary and does not modify the original
+supervisor, driver, or qualifying input manifest.
+
+For the separately reproduced `cf8685f1` candidate, use its own pins,
+not the earlier `cadb870c` candidate's. For the specific observer version
+used on 2027-01-01 at 22:05 UTC:
+
+```sh
+python3 -B verification/check_observation.py /path/to/copied-observation \
+  --pins verification/candidates/5ae6b05b-linux-x64-cf8685f1.json \
+  --observer-sha256 9500ce9c22c12324d515e347bd266cfa6d3d93f09d578e9b7aa1a79526e86874
+```
+
+Do not concatenate or repair the observations. The independent checker
+re-executes the trusted full-day transcript check, compares each retained
+file digest and terminal supervisor result, and derives process continuity,
+host/boot identity, sample clocks, maximum gaps, and first/last live Node
+observations directly from the observation stream. Missing observations,
+early exit, altered process identities, a wrong candidate, or a failed
+supervisor do not qualify. Success describes internal consistency of local
+records, not third-party attestation or release approval.
+
+For a read-only status snapshot while a run is still in progress:
+
+```sh
+python3 -B verification/observe_status.py /path/to/observation --recent-blocks 5
+```
+
+This reads available, newline-terminated records once and exits. The
+`recent-live-observation` state means the latest sampled supervisor and Node
+identities were consistent and observed together within 120 seconds, not
+that they are independently known to be alive right now. A stale, missing,
+future-dated or inconsistent observation is inconclusive. The last complete
+workload sample gives measured duration progress independently of that
+freshness; an old workload sample may indicate lack of progress even when
+both processes were recently observed. Trailing partial lines are ignored
+with a warning; a malformed complete line or inconsistent counter ends the
+reported prefix. A terminal record may be shown, but the status command
+never approves a run or changes any evidence.
+
+RSS block summaries use fixed consecutive 100-round groups (and explicitly
+identify the current incomplete group). Medians and least-squares slopes
+are reported per 100 rounds and per measured hour. They are descriptive,
+not extrapolated pass/fail predictions. Only the completed qualification and
+independent observer checks can evaluate the full-day records.

@@ -64,6 +64,8 @@ class BundleCLI(unittest.TestCase):
         self.assertEqual(data["evidence"], "internally-consistent")
         self.assertEqual(data["summary"]["profile"], "24h")
         self.assertEqual(data["summary"]["elapsedMs"], 86400000)
+        for key in ("revision", "sourceSha256", "binarySha256", "packageSha256", "node"):
+            self.assertEqual(data[key], self.pins[key])
         (self.folder / "result.json").unlink()
         self.cli(why="missing or linked result.json")
 
@@ -83,6 +85,35 @@ class BundleCLI(unittest.TestCase):
                 self.save("start.json", self.start | {field: wrong})
                 self.save("result.json", self.result | {field: wrong})
                 self.cli(why=f"{field} does not match candidate")
+
+    def test_same_revision_independent_binary_pins(self):
+        # The original and newly reproduced Linux x64 basic addons use the
+        # same source revision, but have different native and package hashes.
+        # These are synthetic logs tied to real candidate pins, not evidence
+        # that either candidate has completed the duration gate.
+        alternate = c.record(HERE / "candidates" / "5ae6b05b-linux-x64-cf8685f1.json")
+        alternate.update(checkerSha256=self.pins["checkerSha256"],
+                         supervisorSha256=self.pins["supervisorSha256"])
+        for key in ("revision", "sourceSha256", "node"):
+            self.assertEqual(alternate[key], self.pins[key])
+        for key in ("binarySha256", "packageSha256"):
+            self.assertNotEqual(alternate[key], self.pins[key])
+        for evidence, other in ((self.pins, alternate), (alternate, self.pins)):
+            with self.subTest(binary=evidence["binarySha256"]):
+                start = self.start | {k: v for k, v in evidence.items() if k != "checkerSha256"}
+                self.save("start.json", start)
+                self.save("result.json", self.result | start)
+                self.pin_file.write_text(json.dumps(evidence))
+                summary = self.cli(ok=True)
+                self.assertEqual(summary["binarySha256"], evidence["binarySha256"])
+                self.assertEqual(summary["packageSha256"], evidence["packageSha256"])
+                # Neither the other candidate's binary nor its package digest
+                # can be accepted even with a matching revision and all clocks.
+                for key in ("binarySha256", "packageSha256"):
+                    self.pin_file.write_text(json.dumps(evidence | {key: other[key]}))
+                    self.cli(why=f"{key} does not match candidate")
+                self.pin_file.write_text(json.dumps(other))
+                self.cli(why="does not match candidate")
 
     def test_tampered_log_and_short_profile(self):
         self.log.write_text("\n".join(self.rounds[:11]) + "\n")

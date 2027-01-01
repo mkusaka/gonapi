@@ -39,8 +39,37 @@ for mode in dict.fromkeys(r["mode"] for r in rows):
     x = [int(r["units"]) for r in group]
     print(mode, {key: round(statistics.linear_regression(x, [int(r[key]) for r in group]).slope, 5)
                  for key in ("rssBytes", "anonymousBytes", "heapUsedBytes", "externalBytes")})
+    for first in (101, 201, 301):
+        window = [r for r in group if first <= int(r["round"]) < first + 100]
+        assert len(window) == 100
+        wx = [int(r["units"]) for r in window]
+        print(mode, first, first + 99,
+              round(statistics.linear_regression(wx, [int(r["rssBytes"]) for r in window]).slope, 5))
 PY
 ```
+
+### Sensitivity to the measurement interval
+
+The 300-sample average obscures variation within the observed interval. Using
+three fixed, non-overlapping windows of 100 rounds gives these RSS slopes
+(bytes per Worker, or per Promise result for the final row):
+
+| mode | rounds 101–200 | rounds 201–300 | rounds 301–400 |
+|---|---:|---:|---:|
+| bare | 503.590 | 373.519 | 430.279 |
+| require-only | 680.256 | 303.431 | 495.294 |
+| pending-mixed | 503.588 | 618.482 | 489.157 |
+| pending minus require (B/Worker) | -176.667 | +315.052 | -6.137 |
+| async-only (B/result) | 1.98684 | 0.05720 | 0.02066 |
+
+These are descriptive slopes, not independent replicate experiments. The
+incremental estimates reverse sign over time even after discarding warmup;
+Promise-only growth also slows substantially. These estimates do not establish
+a constant excess leak rate attributable to native calls. The [native lifecycle probe](../../../verification/native-lifecycle.md)
+adds direct evidence about selected managed resources, but its sequential
+teardown checks and object counts do not measure bytes retained by arenas,
+Go/runtime allocations, or Node itself. Compare repeated same-host controls
+and resource counters before assigning responsibility.
 
 Source SHA-256 digests of each hosted artifact's original `samples.jsonl`
 (before projection):

@@ -87,7 +87,9 @@ def check_bundle(folder, pins):
     q.check(summary["elapsedMs"] <= (q.DAY + 300) * 1000, "transcript exceeds capture deadline")
     q.verify(summary, final)
     return {"evidence": "internally-consistent", "revision": pins["revision"],
-            "binarySha256": pins["binarySha256"], "summary": summary}
+            "sourceSha256": pins["sourceSha256"], "binarySha256": pins["binarySha256"],
+            "packageSha256": pins["packageSha256"], "node": pins["node"],
+            "summary": summary}
 
 
 if __name__ == "__main__":

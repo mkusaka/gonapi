@@ -45,6 +45,8 @@ jobs:
         run: |
           python3 -B verification/test_qualify.py
           python3 -B verification/test_check_qualification.py
+          python3 -B verification/test_check_observation.py
+          python3 -B verification/test_observe_status.py
           python3 -B verification/release_cli.py --self-test
       - run: go vet ./...
       - run: go test -race -count=1 ./...
@@ -126,7 +128,10 @@ jobs:
           node tests/platform.cjs
       - name: Check native ownership before and after forced Worker termination
         if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
-        run: python3 -B verification/lifecycle_probe.py --workers 12
+        timeout-minutes: 5
+        run: |
+          node --test verification/lifecycle_probe.test.cjs
+          python3 -B verification/lifecycle_probe.py --workers 12
       - name: Worker teardown and memory smoke test
         if: matrix.node == 24
         run: node --expose-gc verification/stress.cjs

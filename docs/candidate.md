@@ -23,7 +23,7 @@ See [design](design.md#repeated-cross-build-measurements).
 | Native CI | [Run 53114492525](https://github.com/mkusaka/gonapi/actions/runs/53114492525) | Passed all 11 jobs |
 | Lifecycle count profile | [Run 53114492629](https://github.com/mkusaka/gonapi/actions/runs/53114492629) | Passed |
 | Archive reproduction and actual destination consumers | [Run 53114492555](https://github.com/mkusaka/gonapi/actions/runs/53114492555) | Passed all 13 jobs |
-| Continuous qualification | [Supervisor](../verification/qualification.md) | Restarted 2027-01-01 08:43:35 UTC on exact new candidate; still open |
+| Continuous qualification | [Supervisor](../verification/qualification.md) | Open. Separate attempts below; neither an observation nor a partial run can close this gate. |
 | Publication | No tag, GitHub release or npm upload | Deferred |
 
 All 72 qualification input files were read again from this exact commit and
@@ -83,7 +83,8 @@ archive byte-for-byte would require its own uninterrupted run.
 
 ### Continuous-run observation (not a qualification result)
 
-After 588 rounds (3,312.154 seconds), the current process had processed
+In the attempt started on 2027-01-01 at 08:43:35 UTC, after 588 rounds
+(3,312.154 seconds), the process had handled
 588 million sync calls, 58.8 million Promise results and 58,800 Worker
 terminations. The sampled peak RSS growth was 81.72265625 MiB, below the
 256 MiB guard, but the block medians (successive 100-round blocks, with an
@@ -111,8 +112,8 @@ MiB. This is a material stability concern: continuation at this slope
 would exceed the limit before 24 hours. To avoid disturbing qualification,
 isolated controls can run on a separate CI diagnostic branch in parallel.
 The measurement alone cannot identify which workload or allocator owns the
-retained memory. The current run still provides no duration credit until
-it has passed, including successful exit and input checks.
+retained memory. These are historical samples. No final receipt for the 08:43:35 attempt
+was available at handoff; do not infer that it is still running or failed.
 
 ### Independent rebuild and Worker controls (not a duration result)
 
@@ -126,6 +127,21 @@ Against the verified hosted rehearsal binary above, each new ELF differs
 in 79 of 1,854,688 bytes, all inside `.note.go.buildid`. The source manifest
 and supervisor are unchanged. Only use a pin set with its matching attempt;
 a new attempt starts at zero. Nothing here establishes the other host's status.
+
+A deliberate interruption of a disposable supervisor after 10 full rounds
+(131.391 s, 10 million synchronous results, 1 million Promises, 1,000 Worker
+terminations) on this rebuild reached 40.457 MiB peak RSS growth and 38.195
+MiB at the last sample. Its transcript digest was
+`d814385076e1993f3edfca690ff7f06e2793f57cf1c33e0f560ec40431dfefe6`.
+Counts-only validation succeeded, but the supervisor exited nonzero and both
+duration and completed-bundle checks rejected it, as required.
+
+At 2027-01-01 22:05:09 UTC, a **separate** uninterrupted attempt on this
+rebuild began from zero with an [independent local observer](../verification/qualification.md#independently-recheck-local-observer-evidence).
+The observer records boot and process identities every minute. It cannot
+guarantee host availability. Require the original successful result, matching
+pins and independent process history before any conclusion. Neither this
+start record nor a terminal run on another host is evidence of success here.
 
 The [Worker controls](../diagnostics/rss/README.md) separate parent-only
 loading, per-Worker loading and pending addon work from plain JS churn on

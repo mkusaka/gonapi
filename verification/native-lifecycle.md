@@ -12,7 +12,11 @@ instance **before** termination. All five process-wide counters must rise, the
 Worker must exit by termination with none of those nine Promises settled, and
 the counters must return to the main isolate's baseline. Alternating Workers
 dispose the two JS class wrappers explicitly or leave them reachable until
-shutdown. The parent makes another successful async call at the end.
+shutdown. The parent makes another successful async call at the end, polls
+for the same baseline and reports the matching sample. Polling is bounded by
+a 30-second deadline; a final async call that doesn't settle also times out.
+Run `node --test verification/lifecycle_probe.test.cjs` for the small
+dependency-free polling-logic checks.
 
 | Counter | What the diagnostic measures |
 | --- | --- |
@@ -27,7 +31,16 @@ instead of exercising the counters read by the parent. Treat a build failure
 after wrapper changes as a stale probe, not a detected leak or a pass.
 
 These are object counts, not retained bytes or a census of Node/V8, Go's
-allocator, thread stacks, user code or libc. A successful run narrows the
+allocator, thread stacks, user code or libc. The counters are sampled in
+sequence, not as one atomic snapshot. Equal totals do not prove that every
+individual allocation was returned. A cancellation entry disappears during
+`goClose` before the corresponding goroutine necessarily exits, so the job
+count must not be read as a count of executing goroutines. The C owner is
+freed in the JS-side thread-safe-function finalizer, but the counter does not
+measure the internal allocations made by that function. This workload waits
+for counts to recover after each single Worker; it does not reproduce four
+simultaneous Workers, the full fixture's abort-listener and large codec
+allocations, or competing ordinary async traffic. A successful run narrows the
 investigation; it does not establish which component accounts for RSS growth,
 rule out other leaks, or satisfy the unmodified candidate's 24-hour gate.
 Do not publish or qualify the instrumented binary.
@@ -45,4 +58,7 @@ instrumented host build and workloads above.
 
 A second run with `--workers 256` also returned to baseline after all 256
 terminations (2,304 pending Promises); the baseline, last occupied sample and
-final counts matched those above.
+final counts matched those above. These earlier native results used the probe
+before its explicit final-async baseline assertion, but its reported final
+counts already matched the initial baseline. The strengthened polling logic
+was tested separately; this does not add a native run to the historical record.
