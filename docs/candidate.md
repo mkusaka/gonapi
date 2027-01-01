@@ -6,6 +6,12 @@ The expanded implementation is at commit
 [`272df4bc9d29`](https://github.com/mkusaka/gonapi/commit/272df4bc9d2976d47bc3995e47f188b9b341da893dc2f0a25fd654f3b20e374c).
 This review is for the code and workflows at that revision. Later documentation
 updates only record evidence and do not change the qualification inputs.
+The validation follow-up
+[`a2420e55`](https://github.com/mkusaka/gonapi/commit/a2420e556ce4caabecd701aa17aa264937d0bd597a741db780d5abc9037529ce)
+changes only two test harnesses: consumers execute in child processes so
+Windows can delete pinned DLLs after process exit, and revision parsing
+accepts both SHA-1 and SHA-256 Git repositories while retaining exact CI
+revision equality. The qualified source manifest and binary are unchanged.
 Tags, GitHub releases and npm publication are deferred. The test package
 version does not imply a stable release.
 
@@ -16,9 +22,9 @@ migration, existing Go asset reuse and the multi-host Apple SDK boundary.
 
 | Gate | Evidence | Status |
 | --- | --- | --- |
-| Native CI | [Run 53111265105](https://github.com/mkusaka/gonapi/actions/runs/53111265105) | Awaiting exact-candidate full matrix |
+| Native CI | [Run 53111986824](https://github.com/mkusaka/gonapi/actions/runs/53111986824) | Passed all 11 jobs after test-only fixes |
 | Lifecycle count profile | [Run 53111265149](https://github.com/mkusaka/gonapi/actions/runs/53111265149) | Passed (10 million sync, one million Promise results, 1,000 Worker terminations) |
-| Independent archive and destination rehearsal | [Run 53111265087](https://github.com/mkusaka/gonapi/actions/runs/53111265087) | Awaiting exact-candidate build and consumer results |
+| Independent archive and destination rehearsal | [Run 53111986782](https://github.com/mkusaka/gonapi/actions/runs/53111986782) | Darwin and CLI independent builds passed; Windows archive mismatch in Linux managed lane; transferred consumer matrix not reached |
 | Continuous qualification | [Supervisor](../verification/qualification.md) | Started 2027-01-01 08:14:22 UTC; open until successful 24-hour exit and transcript validation |
 | Publication | No tag, release or npm upload | Deferred |
 
@@ -28,8 +34,26 @@ SHA-256 was `04507d45ffb98a7c402fc81c350cbfca0588da60c5e662d7257caeeee89d91f2`.
 Passing this profile does not satisfy the continuous-duration requirement.
 The preceding proof-refinement revision
 [`3b0e2bba`](https://github.com/mkusaka/gonapi/commit/3b0e2bbac276251053c5e2fb8295761055690c50baeefd60546296834b81128b)
-passed Gobra with no errors, including the new stream ring index. The candidate
-must repeat the proof and all other CI jobs.
+passed Gobra with no errors, including the new stream ring index. The original
+candidate's Native CI run 53111265105 also passed Gobra, quality and all Linux
+jobs. The Windows Node 24 functional tests passed but an example suite's
+temporary directory cleanup failed because native Go libraries remain loaded
+until process exit. The test harness was corrected without modifying native
+ownership. The follow-up passed every native job on Linux x64 (Node 22, 24,
+26), Linux arm64 (22, 24), macOS arm64 (22, 24) and Windows x64 (22, 24),
+including onboarding. The quality job verified Go vet/race, native arena
+sanitizers, property tests and all 23 selected mutations (17 Go, six C).
+Seven fuzz targets ran 1,043,483 executions across their final counters,
+without a failure. The exact follow-up Gobra job reported zero errors.
+
+The release CLI archive job and the SDK-dependent Darwin native archive job
+passed independent byte comparisons. The Linux lane's independently built
+basic Windows x64 npm archive manifest differed, although the first build's
+standalone-versus-split Windows comparison passed. The strict archive gate
+correctly failed and skipped transferred consumer jobs. Investigate native
+binary versus archive metadata differences before altering linker flags.
+Passing tests on the destination's host-built addons do not substitute for
+installation of the exact transferred archives.
 
 ### Exact qualification inputs
 
