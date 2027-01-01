@@ -138,3 +138,28 @@ measure changes after quiescence and possible allocator page return.
 Neither a drop nor an unchanged reading proves or rules out a leak.
 The trim is never run inside measured rounds, the product, the paired
 tests, or the 24-hour gate. A failed arm makes the comparison incomplete.
+
+## Isolating class transfer from async teardown
+
+Use `bash diagnostics/rss/run-allocator.sh /tmp/gonapi-split split` or the
+hosted `allocator-split` profile (`[allocator-rss:split]` on a matching push).
+This compares 14 fresh processes on a single runner, 200 rounds of 32 Workers
+per arm. Each arm's prespecified slope uses rounds 101–200. A local
+`split-smoke` uses two rounds of four Workers and reports no slope.
+
+The regular generated addon is compared with a disposable build in which
+only the private class-transfer token changes. The latter uses a short-lived
+JavaScript object and strict identity during construction, instead of passing
+the address of a C transfer to an external. Both builds must return distinct
+aliases of the same counter and leave the second one usable after disposing
+the first. Neither library is a release artifact.
+
+The controls separate pending JS from native waits, completed native calls
+from canceled calls, and construction alone from an alias return. They vary
+the number of aliases from one to nine and change the token representation
+for nine aliases, nine pending class calls or one alias mixed with eight
+non-class waits. The grouping and termination assertions are the same for
+both token variants. The output retains the request and class counts to
+check this distinction. Alias count dependence plus reversal in the identity
+variant would isolate a cost of the token path. It would not explain a
+slope common to all Workers or establish a particular upstream failure.

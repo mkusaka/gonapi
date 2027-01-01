@@ -161,3 +161,32 @@ test('strict live profiling requires all measurements and all three observations
     assert.throws(() => analyze(records, strict))
   }
 })
+
+test('split controls validate operation counts and distinguish class construction from transfer', () => {
+  const strict = { requirePostRound: true }
+  for (const [mode, requests, fields] of [
+    ['class-only', 9, { workerClassConstructors: 9 }],
+    ['class-alias', 1, { workerClassConstructors: 1, workerClassAliases: 1 }],
+    ['class-alias', 9, { workerClassConstructors: 9, workerClassAliases: 9 }],
+    ['pending-class', 9, { workerClassAliases: 9, workerAsync: 9 }],
+    ['pending-mixed', 9, { workerClassAliases: 1, workerAsync: 9 }],
+    ['pending-waits', 9, { workerAsync: 9 }],
+    ['pure-js', 9, { workerJSAsync: 9 }],
+    ['sync-cgo', 9, { workerSync: 9 }],
+    ['settled', 9, { workerAsync: 9 }]
+  ]) {
+    const records = strictTranscript()
+    const probeKind = mode === 'class-alias' ? 'identity' : 'plain'
+    Object.assign(records[0].settings, { mode, workerMode: mode, probeKind, requests, mainAddon: mode !== 'pure-js' })
+    for (const { event, work } of records) {
+      if (event !== 'round') continue
+      Object.assign(work, { workerSync: 0, workerJSAsync: 0, workerAsync: 0, workerClassAliases: 0 })
+      for (const [field, count] of Object.entries(fields)) work[field] = count * work.workers
+    }
+    const result = analyze(records, strict)
+    assert.equal(result.probeKind, probeKind)
+    assert.equal(result.requests, requests)
+    records[2].work.workerClassAliases++
+    assert.throws(() => analyze(records, strict))
+  }
+})

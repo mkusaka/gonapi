@@ -20,14 +20,15 @@ function numbers(record, keys) {
   }))
 }
 
-function observer(sidecar, goProbe) {
+function observer(sidecar, goProbe, kind = goProbe ? 'instrumented' : 'plain') {
   return (addon, config) => {
-    assert(['bare', 'require-only', 'pending-mixed'].includes(config.mode))
+    assert(['bare', 'pure-js', 'require-only', 'sync-cgo', 'class-only', 'class-alias',
+      'settled', 'pending-waits', 'pending-class', 'pending-mixed'].includes(config.mode))
     assert(config.smaps && !config.settleMs && !config.cleanupListeners)
-    assert.equal(config.mainAddon, config.mode !== 'bare')
+    assert.equal(config.mainAddon, !['bare', 'pure-js'].includes(config.mode))
     assert.equal(typeof addon?.$gonapi?.goMemory === 'function', goProbe)
     return {
-      settings: { goProbe, glibcProbe: true },
+      settings: { goProbe, glibcProbe: true, probeKind: kind },
       sample() {
         // These are sequential observations, not atomic or additive counters.
         return { glibc: numbers(sidecar.sample(), libcKeys),
@@ -52,11 +53,11 @@ function observer(sidecar, goProbe) {
 
 if (require.main === module) {
   const [library, kind] = process.argv.splice(2, 2)
-  assert(library?.endsWith('.node') && ['plain', 'instrumented'].includes(kind),
-    'usage: allocator.cjs SIDECAR.node plain|instrumented --mode MODE --smaps ...')
+  assert(library?.endsWith('.node') && ['plain', 'instrumented', 'identity'].includes(kind),
+    'usage: allocator.cjs SIDECAR.node plain|instrumented|identity --mode MODE --smaps ...')
   assert(process.platform === 'linux' && !process.env.LD_PRELOAD, 'expected default Linux allocator')
   const sidecar = require(resolve(library))
-  require('./retention.cjs').main(observer(sidecar, kind === 'instrumented'))
+  require('./retention.cjs').main(observer(sidecar, kind === 'instrumented', kind))
     .catch(err => { console.error(err.message); process.exitCode = 1 })
 }
 module.exports = { numbers, observer }

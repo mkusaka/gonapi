@@ -14,11 +14,11 @@ const { isMainThread, Worker, parentPort, workerData } = require('node:worker_th
 
 const modes = new Set([
   'async-only', 'main-only', 'bare', 'pure-js', 'require-only',
-  'sync-cgo', 'settled', 'pending-waits', 'pending-class',
+  'sync-cgo', 'class-only', 'class-alias', 'settled', 'pending-waits', 'pending-class',
   'pending-mixed', 'full'
 ])
 const nativeWorkerModes = new Set([
-  'require-only', 'sync-cgo', 'settled', 'pending-waits',
+  'require-only', 'sync-cgo', 'class-only', 'class-alias', 'settled', 'pending-waits',
   'pending-class', 'pending-mixed'
 ])
 let phase = 'startup'
@@ -177,6 +177,15 @@ async function workerMain(data) {
       for (let i = 0; i < requests; i++) assert.equal(addon.add(i, 1), i + 1)
       keepAlive()
       break
+    case 'class-only':
+    case 'class-alias':
+      for (let i = 0; i < requests; i++) {
+        const counter = new addon.Counter()
+        if (mode === 'class-alias') addon.counterAlias(counter).dispose()
+        counter.dispose()
+      }
+      keepAlive()
+      break
     case 'settled':
       await Promise.all(Array.from({ length: requests }, (_, i) => addon.doubleAsync(i).then(value => {
         assert.equal(value, 2 * i)
@@ -311,6 +320,11 @@ async function exercise(config, addon, warmup) {
     switch (config.workerMode) {
       case 'pure-js': totals.workerJSAsync = count; break
       case 'sync-cgo': totals.workerSync = count; break
+      case 'class-only':
+      case 'class-alias':
+        totals.workerClassConstructors = count
+        if (config.workerMode === 'class-alias') totals.workerClassAliases = count
+        break
       case 'settled':
       case 'pending-waits': totals.workerAsync = count; break
       case 'pending-class':

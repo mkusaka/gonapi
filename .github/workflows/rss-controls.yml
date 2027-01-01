@@ -17,24 +17,24 @@ on:
         type: choice
         required: true
         default: full
-        options: [smoke, pilot, full, allocator-smoke, allocator]
+        options: [smoke, pilot, full, allocator-smoke, allocator, allocator-split]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ (startsWith(inputs.profile, 'allocator') || contains(github.event.head_commit.message, '[allocator-rss:full]')) && 'allocator' || 'paired' }}-rss-${{ github.ref }}
+  group: ${{ (startsWith(inputs.profile, 'allocator') || contains(github.event.head_commit.message, '[allocator-rss:')) && 'allocator' || 'paired' }}-rss-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.profile == 'full' || inputs.profile == 'allocator' || contains(github.event.head_commit.message, '[allocator-rss:full]') || contains(github.event.head_commit.message, '[paired-rss:full]')) && 355 || 60 }}
+    timeout-minutes: ${{ (inputs.profile == 'full' || startsWith(inputs.profile, 'allocator') || contains(github.event.head_commit.message, '[allocator-rss:') || contains(github.event.head_commit.message, '[paired-rss:full]')) && 355 || 60 }}
     env:
       GOMAXPROCS: '2'
       GOTOOLCHAIN: local
       GOFLAGS: -trimpath
-      PROFILE: ${{ inputs.profile || (contains(github.event.head_commit.message, '[allocator-rss:full]') && 'allocator' || contains(github.event.head_commit.message, '[paired-rss:full]') && 'full' || 'smoke') }}
+      PROFILE: ${{ inputs.profile || (contains(github.event.head_commit.message, '[allocator-rss:split]') && 'allocator-split' || contains(github.event.head_commit.message, '[allocator-rss:full]') && 'allocator' || contains(github.event.head_commit.message, '[paired-rss:full]') && 'full' || 'smoke') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,13 +63,14 @@ jobs:
           sed -n 's/^const ZigVersion = "\([0-9.]*\)"$/\1/p' internal/toolchain/toolchain.go > .gonapi-rss-public/managed-zig-version.txt
           test -s .gonapi-rss-public/managed-zig-version.txt
       - run: node --test diagnostics/rss/*.test.cjs
-      - name: Compare five allocator controls in disposable processes
+      - name: Compare allocator controls in disposable processes
         if: startsWith(env.PROFILE, 'allocator')
         shell: bash
         run: |
           set -euo pipefail
           case "$PROFILE" in
             allocator) size=full ;;
+            allocator-split) size=split ;;
             allocator-smoke) size=smoke ;;
             *) exit 2 ;;
           esac

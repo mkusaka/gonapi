@@ -7,7 +7,8 @@ const { readFileSync } = require('node:fs')
 const { parseArgs } = require('node:util')
 const { slope } = require('./compare.cjs')
 
-const modes = new Set(['bare', 'require-only', 'pending-mixed'])
+const modes = new Set(['bare', 'pure-js', 'require-only', 'sync-cgo', 'class-only', 'class-alias',
+  'settled', 'pending-waits', 'pending-class', 'pending-mixed'])
 const phases = ['immediate', 'idle', 'trim']
 const windows = [[101, 400], [101, 200], [201, 300], [301, 400]]
 const fields = [
@@ -83,14 +84,19 @@ function summarize(text, { requirePostRound = false } = {}) {
   assert(modes.has(settings.mode), 'unsupported comparison mode')
   assert.equal(settings.workerMode, settings.mode)
   assert.equal(settings.workerOnly, true)
-  assert.equal(settings.mainAddon, settings.mode !== 'bare')
+  assert.equal(settings.mainAddon, !['bare', 'pure-js'].includes(settings.mode))
   assert(Number.isSafeInteger(settings.rounds) && settings.rounds > 0)
   assert(Number.isSafeInteger(settings.workers) && settings.workers > 0)
   assert.equal(done.rounds, settings.rounds)
   if (requirePostRound) {
     assert.equal(typeof settings.goProbe, 'boolean', 'missing required goProbe setting')
     assert.equal(settings.glibcProbe, true)
-    if (settings.mode === 'bare') assert.equal(settings.goProbe, false)
+    if (!settings.mainAddon) assert.equal(settings.goProbe, false)
+    if (settings.probeKind) {
+      assert(['plain', 'identity', 'instrumented'].includes(settings.probeKind))
+      assert.equal(settings.probeKind === 'instrumented', settings.goProbe)
+      assert(Number.isSafeInteger(settings.requests) && settings.requests > 0)
+    }
   }
   const warmupMetrics = metricValues(warmup)
   assert(warmupMetrics.rss > 0, 'missing baseline RSS')
@@ -106,6 +112,16 @@ function summarize(text, { requirePostRound = false } = {}) {
     assert(Number.isSafeInteger(sample.work.workers))
     assert(Number.isSafeInteger(sample.elapsedMs) && sample.elapsedMs >= elapsed)
     elapsed = sample.elapsedMs
+    if (requirePostRound && settings.probeKind) {
+      const w = sample.work, n = w.workers * settings.requests, mode = settings.mode
+      assert(Number.isSafeInteger(n))
+      assert.equal(w.workerSync, mode === 'sync-cgo' ? n : 0)
+      assert.equal(w.workerJSAsync, mode === 'pure-js' ? n : 0)
+      assert.equal(w.workerAsync, (mode === 'settled' || mode.startsWith('pending-')) ? n : 0)
+      assert.equal(w.workerClassConstructors ?? 0, mode.startsWith('class-') ? n : 0)
+      const aliases = ['class-alias', 'pending-class'].includes(mode) ? n : 0
+      assert.equal(w.workerClassAliases, mode === 'pending-mixed' ? w.workers : aliases)
+    }
     const metrics = metricValues(sample)
     assert(metrics.rss > 0, 'missing round RSS')
     if (requirePostRound) requireAllocatorMeasurements(sample, metrics, settings.goProbe)
@@ -150,6 +166,8 @@ function summarize(text, { requirePostRound = false } = {}) {
   return {
     diagnosticOnly: true, schemaVersion: 1, mode: settings.mode, unit: 'worker',
     measuredRounds: settings.rounds, measuredWorkers: done.work.workers,
+    probeKind: settings.probeKind ?? null, requests: settings.requests ?? null,
+    work: done.work,
     metricUnits: Object.fromEntries(fields.map(([name, , , unit]) => [name, unit])),
     intervalStatistics: windows.map(([first, last]) => windowSummary(samples, first, last)),
     goProbe: settings.goProbe ?? null, glibcProbe: settings.glibcProbe ?? null,
