@@ -86,3 +86,55 @@ If all arms pass, the artifact contains the checked-out revision, toolchain
 versions, plan, per-pass summaries, and digests of the eight transcripts.
 Raw child output stays on the runner. Repeat independently to assess
 host-to-host variation before attributing a reproducible change in slope.
+
+## Separate Linux allocator controls
+
+Question: is the growth visible in the parent V8 heap, in anonymous memory,
+in glibc's allocator counters or in the separate Go runtime? Run this on
+an otherwise idle Linux host (glibc 2.33+, Node 24, Go, Python and a system
+C compiler) **away from** any qualification attempt:
+
+```sh
+node --test diagnostics/rss/*.test.cjs
+bash diagnostics/rss/run-allocator.sh /tmp/gonapi-memory-smoke smoke
+# A new output directory; 40,000 measured Workers per arm, plus warmups.
+bash diagnostics/rss/run-allocator.sh /tmp/gonapi-memory-full full
+```
+
+Dispatch the `allocator` profile, or use `[allocator-rss:full]` in the
+head commit message of a diagnostic push, for this full comparison on one
+hosted runner. The `allocator-smoke` profile checks just the wiring. It
+exercises two rounds of four Workers per arm. The same workflow saves only
+the five summaries, toolchain versions, revision and digests, not executable
+binaries or raw logs.
+
+This experiment deliberately uses two **system-compiler** builds of a
+single generated basic package. Neither is the managed-Zig release artifact.
+The instrumented copy adds only a memory accessor. Never load both Go
+runtimes together. The script uses five serial, fresh Node processes:
+
+1. No gonapi in the parent or Workers. The parent still loads the glibc
+   measurement sidecar, so this is not the completely addon-free control.
+2. Plain gonapi in the parent and Workers, require only.
+3. Plain gonapi with unsettled operations at Worker termination.
+4. The same pending-work case with the Go memory probe enabled.
+5. The require-only case with the Go memory probe enabled.
+
+The parent samples each round, after the same JS GC as the paired test.
+The probe records glibc `mallinfo2` (arena space, used and free portions,
+and mmap bytes) in all arms. In the last two arms it also calls
+`runtime.ReadMemStats` and `runtime.NumGoroutine` in the addon. Go's
+`HeapIdle` includes released memory; `HeapReleased` is not extra live
+memory. Stack/heap, glibc, parent V8 and process RSS are neither disjoint
+nor simultaneous. `ReadMemStats` can perturb the workload; compare the
+plain arms before attributing a difference to Go.
+
+`summary/*.json` reports medians and least-squares slopes for rounds 101–400
+and three fixed 100-round subintervals, with units. Missing or short
+intervals have null slopes rather than zero. For each arm the last measured
+sample is retained, followed by 12 seconds idle plus JS GC, then a single
+`malloc_trim(0)` in that disposable process. The last two observations
+measure changes after quiescence and possible allocator page return.
+Neither a drop nor an unchanged reading proves or rules out a leak.
+The trim is never run inside measured rounds, the product, the paired
+tests, or the 24-hour gate. A failed arm makes the comparison incomplete.

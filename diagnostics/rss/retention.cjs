@@ -341,12 +341,18 @@ async function bounded(config, addon, warmup) {
   }
 }
 
-async function main() {
+async function main(makeObserver) {
   const config = options()
   if (!config) return
   assert(global.gc, 'run with node --expose-gc')
   const addon = config.mainAddon ? require(config.addonPath) : null
+  const observer = makeObserver?.(addon, config)
+  const sample = () => {
+    const value = memory(config.smaps)
+    return observer ? { ...value, ...observer.sample() } : value
+  }
   const { addonPath, ...settings } = config
+  if (observer) Object.assign(settings, observer.settings)
   emit({
     event: 'header', schemaVersion: 1, settings,
     runtime: { node: process.version, napi: process.versions.napi, v8: process.versions.v8,
@@ -358,25 +364,28 @@ async function main() {
   const warmup = await bounded(config, addon, true)
   if (config.settleMs) await sleep(config.settleMs)
   global.gc()
-  const initial = memory(config.smaps)
+  const initial = sample()
   emit({ event: 'warmup', work: warmup.totals, ...initial, stages: warmup.stages })
   const cumulative = {}
+  let last
   for (let round = 1; round <= config.rounds; round++) {
     const { totals, stages } = await bounded(config, addon, false)
     for (const [key, value] of Object.entries(totals)) cumulative[key] = (cumulative[key] || 0) + value
     if (config.settleMs) await sleep(config.settleMs)
     global.gc()
-    const sample = memory(config.smaps)
-    const growthMiB = (sample.rss - initial.rss) / 1048576
-    emit({ event: 'round', round, elapsedMs: Math.floor(performance.now() - started),
-      growthMiB, ...sample, work: cumulative, stages })
+    const current = sample()
+    const growthMiB = (current.rss - initial.rss) / 1048576
+    last = { event: 'round', round, elapsedMs: Math.floor(performance.now() - started),
+      growthMiB, ...current, work: cumulative, stages }
+    emit(last)
     if (growthMiB > config.maxGrowthMiB) throw Object.assign(Error('diagnostic RSS limit exceeded'), { code: 'ERR_DIAGNOSTIC_RSS_LIMIT' })
   }
+  if (observer) await observer.finish(last, sample, emit, started)
   emit({ event: 'complete', rounds: config.rounds, work: cumulative })
 }
 
 if (isMainThread) {
-  main().catch(fail)
+  if (require.main === module) main().catch(fail)
 } else {
   workerMain(workerData).catch(error => {
     console.error(JSON.stringify({ event: 'worker-failure', code: safeCode(error) }))
@@ -384,3 +393,5 @@ if (isMainThread) {
     process.exitCode = 1
   })
 }
+
+module.exports = { main }

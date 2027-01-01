@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - 'diagnostics/rss/*.cjs'
+      - 'diagnostics/rss/allocator.c'
+      - 'diagnostics/rss/run-allocator.sh'
+      - 'verification/build_go_probe.py'
       - '.github/workflows/rss-controls.yml'
   workflow_dispatch:
     inputs:
@@ -14,24 +17,24 @@ on:
         type: choice
         required: true
         default: full
-        options: [smoke, pilot, full]
+        options: [smoke, pilot, full, allocator-smoke, allocator]
 
 permissions:
   contents: read
 
 concurrency:
-  group: paired-rss-${{ github.ref }}
+  group: ${{ (startsWith(inputs.profile, 'allocator') || contains(github.event.head_commit.message, '[allocator-rss:full]')) && 'allocator' || 'paired' }}-rss-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.profile == 'full' || contains(github.event.head_commit.message, '[paired-rss:full]')) && 355 || 60 }}
+    timeout-minutes: ${{ (inputs.profile == 'full' || inputs.profile == 'allocator' || contains(github.event.head_commit.message, '[allocator-rss:full]') || contains(github.event.head_commit.message, '[paired-rss:full]')) && 355 || 60 }}
     env:
       GOMAXPROCS: '2'
       GOTOOLCHAIN: local
       GOFLAGS: -trimpath
-      PROFILE: ${{ inputs.profile || (contains(github.event.head_commit.message, '[paired-rss:full]') && 'full' || 'smoke') }}
+      PROFILE: ${{ inputs.profile || (contains(github.event.head_commit.message, '[allocator-rss:full]') && 'allocator' || contains(github.event.head_commit.message, '[paired-rss:full]') && 'full' || 'smoke') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +48,7 @@ jobs:
           node-version: '24.24.0'
           package-manager-cache: false
       - name: Build the actual basic addon from this checkout before measuring
+        if: "!startsWith(env.PROFILE, 'allocator')"
         shell: bash
         run: |
           set -euo pipefail
@@ -58,8 +62,21 @@ jobs:
           getconf GNU_LIBC_VERSION > .gonapi-rss-public/libc-version.txt
           sed -n 's/^const ZigVersion = "\([0-9.]*\)"$/\1/p' internal/toolchain/toolchain.go > .gonapi-rss-public/managed-zig-version.txt
           test -s .gonapi-rss-public/managed-zig-version.txt
-      - run: node --test diagnostics/rss/compare.test.cjs
+      - run: node --test diagnostics/rss/*.test.cjs
+      - name: Compare five allocator controls in disposable processes
+        if: startsWith(env.PROFILE, 'allocator')
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$PROFILE" in
+            allocator) size=full ;;
+            allocator-smoke) size=smoke ;;
+            *) exit 2 ;;
+          esac
+          bash diagnostics/rss/run-allocator.sh "$RUNNER_TEMP/worker-memory" "$size"
+          cp -R "$RUNNER_TEMP/worker-memory/summary" .gonapi-rss-public
       - name: Measure all eight fresh processes serially on this runner
+        if: "!startsWith(env.PROFILE, 'allocator')"
         shell: bash
         run: |
           set -euo pipefail
