@@ -37,5 +37,18 @@ func checkRelease(data []byte, source string) error {
 	}
 	home, _ := os.UserHomeDir()
 	cache, _ := os.UserCacheDir()
-	return checkLocations(data, src, home, cache, os.Getenv("GOCACHE"), os.Getenv("ZIG_GLOBAL_CACHE_DIR"), os.Getenv("RUNNER_TEMP"))
+	paths := []string{src, home, cache}
+	for _, key := range []string{"GOCACHE", "GOMODCACHE", "GOROOT", "ZIG_GLOBAL_CACHE_DIR", "RUNNER_TEMP", "TMPDIR", "TEMP", "TMP"} {
+		paths = append(paths, os.Getenv(key))
+	}
+	paths = append(paths, filepath.SplitList(os.Getenv("GOPATH"))...)
+	// Common shared directories are not identifying locations. A binary
+	// may legitimately refer to /tmp or /usr as an OS convention.
+	for i, path := range paths {
+		switch strings.ToLower(filepath.ToSlash(filepath.Clean(path))) {
+		case "/tmp", "/usr", "/var/tmp", "/private/tmp", "/var", "/opt", "/home", "/users", "c:/temp", "c:/tmp":
+			paths[i] = ""
+		}
+	}
+	return checkLocations(data, paths...)
 }

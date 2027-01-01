@@ -19,22 +19,36 @@ func TestLoadWithBuildTags(t *testing.T) {
 		t.Fatal("wrong package")
 	}
 	const want = `export declare class Counter {
+  private readonly __gonapiBrand: void;
   constructor(initial: number);
   increment(delta: number): number;
+  dispose(): void;
 }
 export interface Record {
   id: bigint;
   "display-name"?: string;
   label: number | null;
 }
+export interface RecordResult {
+  id: bigint;
+  "display-name": string;
+  label: number | null;
+}
 export interface Group {
   records: Array<Record>;
 }
+export interface GroupResult {
+  records: Array<RecordResult>;
+}
 export declare function custom(): void;
-export declare function fetchURL(id: bigint, data: Uint8Array, options?: { signal?: AbortSignal }): Promise<Group>;
+export declare function fetchURL(id: bigint, data: Uint8Array, options?: { signal?: AbortSignal }): Promise<GroupResult>;
 export declare function fold(arr: Float64Array, ...extra: Array<number>): number;
 export declare function raw(): import("node:buffer").Buffer;
 export declare function clear(): void;
+export declare const $gonapi: {
+  configure(options: { maxPending?: number; maxConcurrency?: number; maxInputBytes?: number }): void;
+  stats(): { pending: number; running: number; waiting: number; maxPending: number; maxConcurrency: number; maxInputBytes: number; admitted: bigint; setupRejected: bigint; delivered: bigint; failed: bigint };
+};
 `
 	if got := p.DTS(); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
@@ -79,7 +93,8 @@ func TestInvalidDeclarations(t *testing.T) {
 		{"//napi:export\nfunc F[T any](x T){}", "non-generic"},
 		{"//napi:export\nfunc hidden(){}", "exported"},
 		{"//napi:export\nfunc A(x chan string){}", "unsupported binding"},
-		{"//napi:export\nfunc A()(int32,int32){return 1,2}", "at most one"},
+		{"//napi:export\nfunc A()(int32,chan int){return 1,nil}", "result 2: unsupported binding"},
+		{"type Loop []Loop\n//napi:export\nfunc A(x Loop){}", "recursive type"},
 		{"//napi:export name=9a\nfunc F(){}", "invalid JavaScript"},
 		{"//napi:export\nfunc Class(){}", "invalid JavaScript"},
 		{"//napi:export\nfunc URL(){}\n//napi:export\nfunc Url(){}", "duplicate JavaScript"},
@@ -87,7 +102,7 @@ func TestInvalidDeclarations(t *testing.T) {
 		{"type D struct{ID string;Id int}\n//napi:export\nfunc A(d D){}", "duplicate property"},
 		{"type D struct{D *D}\n//napi:export\nfunc A(d D){}", "recursive struct"},
 		{"type D struct{}\n//napi:method\nfunc(d D) A(){}", "requires napi:class"},
-		{"//napi:class\ntype D struct{}\n//napi:export\nfunc A(d *D){}", "only as a method"},
+		{"//napi:class\ntype D struct{}\n//napi:export\nfunc A(d D){}", "only as a method"},
 		{"//napi:constructor\nfunc Make() int{return 0}", "class pointer"},
 		{"//napi:class\ntype D struct{}", "requires a napi:constructor"},
 		{"func A(){}", "no exports"},
@@ -161,7 +176,8 @@ export declare function contains(b: IntBounds, value: number): boolean;
 }
 
 func TestModuleNamespace(t *testing.T) {
-	for _, name := range []string{"then", "globalThis", "__esModule"} {
+	// existing namespace checks follow the projected-type tests below
+	for _, name := range []string{"then", "globalThis", "__esModule", "$gonapi"} {
 		_, err := fixture(t, "//napi:export name="+name+"\nfunc F(){}")
 		if err == nil || !strings.Contains(err.Error(), "reserved module") {
 			t.Fatalf("reserved export %q: %v", name, err)
@@ -186,6 +202,49 @@ func (c *C) Read(){}
 	}
 	if _, err := fixture(t, base+"//napi:export\nfunc Read(){}"); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"then", "dispose", "__gonapiBrand"} {
+		if _, err := fixture(t, base+"//napi:method name="+name+"\nfunc(c *C) Other(){}"); err == nil || !strings.Contains(err.Error(), "reserved by class") {
+			t.Fatalf("reserved method %q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"constructor", "__proto__", "prototype"} {
+		if _, err := fixture(t, base+"//napi:method name="+name+"\nfunc(c *C) Other(){}"); err == nil || !strings.Contains(err.Error(), "invalid JavaScript") {
+			t.Fatalf("invalid method %q: %v", name, err)
+		}
+	}
+	if _, err := fixture(t, base+"//napi:method\nfunc(c *C) Then(){}"); err == nil || !strings.Contains(err.Error(), "reserved by class") {
+		t.Fatalf("implicit then method: %v", err)
+	}
+	if _, err := fixture(t, base+"//napi:method name=after\nfunc(c *C) Then(){}"); err != nil {
+		t.Fatal("safe explicit rename:", err)
+	}
+}
+
+func TestNamedTypesAndTuples(t *testing.T) {
+	p, err := fixture(t, "type ID string\ntype Payload []byte\ntype Scores map[string]int32\ntype Row struct{Data Payload; Count int `napi:\"count,optional\"`}\ntype RowResult struct{X int}\n//napi:export\nfunc F(id ID, data Row, collision RowResult)(Scores, Row, ID, error){return nil,data,id,nil}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `export interface Row {
+  data: Uint8Array;
+  count?: number;
+}
+export interface RowResult2 {
+  data: import("node:buffer").Buffer;
+  count: number;
+}
+export interface RowResult {
+  x: number;
+}
+export declare function f(id: string, data: Row, collision: RowResult): [Record<string, number>, RowResult2, string];
+`
+	if got := p.DTS(); got != want {
+		t.Fatal(got)
+	}
+	f := p.Funcs[0]
+	if f.Params[0].Type.GoType() != "target.ID" || f.Result.Kind != "tuple" || len(f.Result.Tuple) != 3 || !f.Throws {
+		t.Fatalf("unexpected IR: %+v", f)
 	}
 }
 
@@ -221,5 +280,29 @@ func TestCancelledLoad(t *testing.T) {
 	cancel()
 	if _, err := LoadWithContext(ctx, ".", Options{}); err != context.Canceled {
 		t.Fatal(err)
+	}
+}
+
+func TestScopedCallbackSignatures(t *testing.T) {
+	p, err := fixture(t, `type Data struct { Bytes []byte; Ready bool }
+	//napi:export
+	func Apply(fn func(Data)(Data,error), data Data)(Data,error){return fn(data)}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dts := p.DTS()
+	if !strings.Contains(dts, "fn: (value: DataResult) => Data, data: Data): DataResult") {
+		t.Fatal(dts)
+	}
+	for _, tc := range []struct{ source, reason string }{
+		{"//napi:export\nfunc F(fn func(int) int){}", "callback must have signature"},
+		{"//napi:export\nfunc F(fn []func(int)(int,error)){}", "direct synchronous"},
+		{"//napi:export\nfunc F() func(int)(int,error){return nil}", "callback results"},
+		{"type Data struct{ Fn func(int)(int,error) }\n//napi:export\nfunc F(x Data){}", "direct synchronous"},
+		{"//napi:export\nfunc F(fn func(func(int)(int,error))(int,error)){}", "data only"},
+	} {
+		if _, err = fixture(t, tc.source); err == nil || !strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("expected %q, got %v", tc.reason, err)
+		}
 	}
 }

@@ -214,6 +214,15 @@ directions. These are shared-host measurements. The C property test
 checks aligned, disjoint, retained allocations and arithmetic rejection
 while the Go proof remains limited to size and cursor contracts.
 
+Two variants attempted to decode short strings into spare overflow-block
+capacity rather than query UTF-8 length first. Across seven and five paired
+processes respectively, the 1,024-record input was about 1 percent slower
+in both variants and the short identity string was roughly 11 to 12 percent
+slower. The 64-record input moved in the opposite direction. Retain the
+existing inline string path rather than increasing hot-path branching for
+an inconclusive result. The retained arena tests cover mixed-length Unicode
+inside record vectors and allocation-budget accounting.
+
 A separate application-only Go benchmark compared a scalar loop, eight-byte
 word processing and the standard library XOR routine in 4 KiB chunks.
 For 1 MiB the median application times from three runs were 1.577 ms,
@@ -263,3 +272,19 @@ napi-go and 30.630/0.043 s for napi-rs. Downloads were excluded. The
 warm-build gap motivates investigating conservative artifact reuse keyed
 to the actual Go build inputs. An unverified cached binary must never
 count as an independent release build.
+
+With the managed Zig toolchain already installed, add `--managed-cache`
+to measure the opt-in native reuse path separately. The benchmark checks
+that the unchanged rebuild reports an actual cache hit, then forces a
+fresh link and compares all three native digests. It does not compare this
+same-source warm-cache experiment to independently populated release
+build caches.
+
+In a later development run with the same dependency versions, the basic
+example took 26.198 s for the fresh managed-cache build, 1.131 s for the
+verified cache hit and 1.274 s for an unchanged fresh link, with matching
+native digests. The same run measured system gonapi builds at 25.698 and
+1.415 s, napi-go at 18.705 and 0.324 s, and napi-rs at 41.158 and 0.086 s
+(cold/warm). The cache avoids linking but still discovers and verifies
+dependencies; its benefit depends on link cost and module size. These single
+measurements on a shared host do not establish a universal build speedup.

@@ -27,6 +27,13 @@ func alloc(f *C.frame, n, width int) unsafe.Pointer {
 		f.used = C.size_t(next)
 		return p
 	}
+	if b := f.blocks; b != nil {
+		if next, fits := nextOffset(uint64(size), uint64(b.used), uint64(b.capacity)); fits {
+			p := unsafe.Add(unsafe.Add(unsafe.Pointer(b), unsafe.Sizeof(*b)), uintptr(b.used))
+			b.used = C.size_t(next)
+			return p
+		}
+	}
 	p := C.reserve(f, C.size_t(n), C.size_t(width))
 	if p == nil {
 		panic("allocation failed")
@@ -64,6 +71,10 @@ func writeView[T any](f *C.frame, s *C.slot, x []T) {
 	copy(unsafe.Slice((*T)(s.ptr), len(x)), x)
 }
 func fail(f *C.frame, message string) {
+	failCode(f,"ERR_GONAPI",message)
+}
+
+func failCode(f *C.frame,code,message string) {
 	// Keep the exception bounded; never serialize panic values or Go stacks.
 	if len(message) > 65535 {
 		message = message[:65535]
@@ -73,9 +84,38 @@ func fail(f *C.frame, message string) {
 	copy(b, message)
 	b[len(message)] = 0
 	f.error = (*C.char)(p)
+	f.error_len = C.size_t(len(message))
+	c := alloc(f,len(code)+1,1)
+	copy(unsafe.Slice((*byte)(c),len(code)+1),code)
+	unsafe.Slice((*byte)(c),len(code)+1)[len(code)]=0
+	f.error_code = (*C.char)(c)
+}
+
+// Application codes are an optional structural interface. The generated
+// wrapper does not need the napi package when an application uses Go alone.
+type bindingError struct{ code,message string }
+func (e bindingError) Error()string{return e.message}
+func applicationError(f *C.frame,err error) {
+	var internal bindingError
+	if errors.As(err,&internal){failCode(f,internal.code,err.Error());return}
+	var coded interface{ GonapiCode() string }
+	code := "ERR_GONAPI"
+	if errors.As(err,&coded) {
+		if name := coded.GonapiCode(); validApplicationCode(name) {code=name}
+	}
+	failCode(f,code,err.Error())
+}
+func validApplicationCode(s string) bool {
+	if len(s)==0||len(s)>64||s=="ABORT_ERR"||s=="ERR_GONAPI"||s=="ERR_INVALID_ARG_TYPE"||
+		(len(s)>=11 && s[:11]=="ERR_GONAPI_"){return false}
+	for i:=range len(s){
+		c:=s[i]
+		if !(c>='A'&&c<='Z'||i>0&&(c>='0'&&c<='9'||c=='_')){return false}
+	}
+	return true
 }
 func recoverCall(f *C.frame) {
 	if recover() != nil {
-		fail(f, "panic in Go callback")
+		failCode(f,"ERR_GONAPI_PANIC","panic in Go callback")
 	}
 }

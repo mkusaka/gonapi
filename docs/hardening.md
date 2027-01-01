@@ -44,3 +44,51 @@ pass is complete before tuning individual cases.
 Keep unresolved findings and measurement limitations visible. Passing short
 stress profiles or host-built packages alone does not close the remaining
 gates.
+
+## Architecture review after the implementation pass
+
+The binding boundary remains a generated, typed ABI. The Go compiler resolves
+ordinary named types and concrete external records; it does not need to
+instrument the imported application package. Use adapters for interface and
+resource contracts instead of reflecting arbitrary objects across the boundary.
+Input and output declarations are separate where JavaScript omission and Go
+zero values differ. Errors use stable codes in addition to messages.
+
+Four areas required a second pass:
+
+| Area | Decision after review | Main safety and usability evidence |
+| --- | --- | --- |
+| Lifetime | Shared Go instance identity with independent JS handles, explicit disposal and retained in-flight references | Alias/dispose, reentry, GC and terminating Worker tests; busy locks avoid blocking the Node thread |
+| Schedulers | Per-environment bounded admission, optional concurrency and input-byte budgets, cancellable pulls | Reject invalid async calls through their Promise, expose queue stats, test saturation and recovery; retain the separate resolver ownership model |
+| Reentry | Only direct synchronous typed JS callbacks; explicit scope and owning-thread checks | Reject retained/off-thread use, snapshot data before any JS reentry, preserve thrown JavaScript exceptions |
+| Build output | Cache opt-in and sealed with a native digest; do not reuse release evidence | Include transitive compile IDs, module/workspace metadata, generated sources, CLI/toolchain identity; recheck after linking, test link-only module changes and exclude receipt from npm |
+
+The expanded stream/event boundary uses a bounded Go queue and cancellable
+pull operations. It deliberately does not launch a hidden Go producer or
+retain a JavaScript callback from a worker goroutine. The JS async-iterator
+adapter manages cancellation and disposal. Applications remain responsible
+for cancellation of their own I/O and goroutines.
+
+The performance review kept grouped overflow allocations and lossless
+immutable string reuse. It rejected a separate scalar ABI and speculative
+overflow-tail string reads because repeated measurements did not establish
+their benefit. The [benchmark report](../benchmarks/README.md) records
+these outcomes as well as workloads that favor Rust. Do not remove checks,
+snapshot ownership or exception preservation to optimize an isolated score.
+
+The first integration snapshot of the class, queue, and scoped callback
+changes passed the local Go tests, basic/advanced JS suites, Promise tests
+and ten full lifecycle rounds. It recorded 10 million synchronous results,
+one million promises and 1,000 Worker terminations in 80.513 seconds, with
+42.27 MiB peak sampled RSS growth. This is a development count profile, not
+continuous qualification for the final candidate. The release rehearsal
+must rebuild with the cache disabled and validate the exact resulting archives
+on each destination host.
+
+The usability pass also exercised a clean project with a scoped npm name,
+independent Go module name, non-ASCII characters and spaces in its directory,
+managed Zig with no system C compiler on PATH, and offline dependency caches.
+It verified Go and JavaScript tests, TypeScript checking, link diagnostics,
+the package allowlist and preservation of user-owned files. A missing toolchain
+still needs a download or prefetch; the developer, unlike the npm consumer,
+needs Go and a compatible native linker.

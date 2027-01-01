@@ -70,6 +70,16 @@ const controller = new AbortController()
 console.log(await double(21, { signal: controller.signal }))
 ```
 
+The compiler also supports named scalars and containers, concrete imported
+records, multiple data results (TypeScript tuples), `time.Time` (Date) and
+`time.Duration` (BigInt). Class bindings support independent handles to the
+same instance and explicit `dispose()`. For typed synchronous JS callbacks,
+bounded asynchronous work, and cancellable `for await` event streams, see the
+[runtime contract](docs/runtime.md). The generated package exposes a
+`./stream` subpath for the JS iterator helper. Go packages that use the optional
+`napi` helpers should pin a matching gonapi module version; see the developer
+workflow for preview usage.
+
 Use ordinary `[]byte` for independent storage. To borrow the last direct synchronous input,
 use `napi.BufferView` from `github.com/mkusaka/gonapi/napi`. Never retain a
 borrowed view or pass it to a goroutine. Copy before retaining it. Async inputs
@@ -79,7 +89,9 @@ See [worked examples](docs/recipes.md) and the [compiler contract](docs/compiler
 and limitations. See [basic](examples/basic) for records, cancellation and
 classes, [advanced](examples/advanced) for typed arrays, [generic](examples/generic)
 for concrete aliases, and the [CSV](examples/csv), [compression](examples/compression)
-and [digest](examples/digest) examples for library wrappers.
+and [digest](examples/digest) examples for library wrappers. The
+[reader](examples/io) adapter shows how to reuse an ordinary `io.Reader`
+with owned chunks, partial-result handling and explicit resource lifetime.
 
 ## Builds and distribution
 

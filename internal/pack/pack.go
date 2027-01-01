@@ -28,6 +28,30 @@ type Conditions struct {
 	Require string `json:"require"`
 }
 
+// Streams have a separate declaration per module format to satisfy
+// TypeScript's NodeNext resolution for dual-mode packages.
+type StreamEntry struct {
+	Types   string `json:"types"`
+	Default string `json:"default"`
+}
+type StreamConditions struct {
+	Import  StreamEntry `json:"import"`
+	Require StreamEntry `json:"require"`
+}
+type PackageExports struct {
+	Main   Conditions       `json:"."`
+	Stream StreamConditions `json:"./stream"`
+}
+
+//go:embed assets/stream.cjs
+var streamCJS []byte
+
+//go:embed assets/stream.mjs
+var streamESM []byte
+
+//go:embed assets/stream.d.ts
+var streamTypes []byte
+
 type Meta struct {
 	Name        string            `json:"name"`
 	Version     string            `json:"version"`
@@ -40,11 +64,14 @@ type Meta struct {
 	Main        string            `json:"main"`
 	Types       string            `json:"types,omitempty"`
 	Files       []string          `json:"files"`
-	Exports     *Conditions       `json:"exports,omitempty"`
+	Exports     *PackageExports   `json:"exports,omitempty"`
 	Optional    map[string]string `json:"optionalDependencies,omitempty"`
 	OS          []string          `json:"os,omitempty"`
 	CPU         []string          `json:"cpu,omitempty"`
 	Libc        []string          `json:"libc,omitempty"`
+	// ApplicationLicense is explicitly selected. Its source path is never
+	// serialized into package metadata.
+	ApplicationLicense []byte `json:"-"`
 }
 
 func (m Meta) Manifest() []byte { b, _ := json.MarshalIndent(m, "", "  "); return append(b, '\n') }
@@ -64,8 +91,17 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 	m.Engines = map[string]string{"node": MinimumNodeVersion}
 	m.Main = "index.js"
 	m.Types = "index.d.ts"
-	m.Exports = &Conditions{Types: "./index.d.ts", Import: "./index.mjs", Require: "./index.js"}
-	m.Files = []string{m.Main, "index.mjs", m.Types, noticeName}
+	m.Exports = &PackageExports{
+		Main: Conditions{Types: "./index.d.ts", Import: "./index.mjs", Require: "./index.js"},
+		Stream: StreamConditions{
+			Import:  StreamEntry{Types: "./stream.d.mts", Default: "./stream.mjs"},
+			Require: StreamEntry{Types: "./stream.d.cts", Default: "./stream.cjs"},
+		},
+	}
+	m.Files = []string{m.Main, "index.mjs", m.Types, noticeName, "stream.cjs", "stream.mjs", "stream.d.cts", "stream.d.mts"}
+	if len(m.ApplicationLicense) != 0 {
+		m.Files = append(m.Files, "LICENSE")
+	}
 	js := "'use strict'\n"
 	if len(targets) == 0 {
 		js += "module.exports = require('./addon.node')\n"
@@ -86,12 +122,25 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 		js += fmt.Sprintf(platformFallback, m.Name+"-")
 	}
 	esm := "import binding from './index.js'\nexport default binding\n"
+	async := false
 	for i, f := range p.Funcs {
+		async = async || f.Async
 		if f.Receiver == "" || f.Constructor {
 			esm += fmt.Sprintf("const fn%d = binding.%s\nexport { fn%d as %s }\n", i, f.JSName, i, f.JSName)
 		}
 	}
-	return map[string][]byte{noticeName: []byte(notices), "package.json": m.Manifest(), "index.d.ts": []byte(p.DTS()), "index.js": []byte(js), "index.mjs": []byte(esm)}, nil
+	if async {
+		esm += "export const $gonapi = binding.$gonapi\n"
+	}
+	files := map[string][]byte{noticeName: []byte(notices), "package.json": m.Manifest(), "index.d.ts": []byte(p.DTS()), "index.js": []byte(js), "index.mjs": []byte(esm)}
+	files["stream.cjs"] = streamCJS
+	files["stream.mjs"] = streamESM
+	files["stream.d.cts"] = streamTypes
+	files["stream.d.mts"] = streamTypes
+	if len(m.ApplicationLicense) != 0 {
+		files["LICENSE"] = m.ApplicationLicense
+	}
+	return files, nil
 }
 
 // Keep the success path to a single literal require. Only diagnose a missing
@@ -139,6 +188,9 @@ func Platform(m Meta, t toolchain.Target) Meta {
 	m.Name += "-" + t.ID
 	m.Main = "addon.node"
 	m.Files = []string{"addon.node", noticeName}
+	if len(m.ApplicationLicense) != 0 {
+		m.Files = append(m.Files, "LICENSE")
+	}
 	m.Types = ""
 	m.Exports = nil
 	m.Optional = nil
@@ -146,7 +198,11 @@ func Platform(m Meta, t toolchain.Target) Meta {
 }
 
 func PlatformFiles(m Meta, t toolchain.Target) map[string][]byte {
-	return map[string][]byte{"package.json": Platform(m, t).Manifest(), noticeName: []byte(notices)}
+	files := map[string][]byte{"package.json": Platform(m, t).Manifest(), noticeName: []byte(notices)}
+	if len(m.ApplicationLicense) != 0 {
+		files["LICENSE"] = m.ApplicationLicense
+	}
+	return files
 }
 
 func Write(dir string, files map[string][]byte) error {

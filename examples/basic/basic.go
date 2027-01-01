@@ -134,3 +134,16 @@ func xor(input []byte) {
 //
 //napi:export
 func XorInPlace(input napi.BufferView) { xor(input) }
+
+// CounterAlias exposes a second JavaScript handle to the same Go object.
+//
+//napi:export
+func CounterAlias(counter *Counter) *Counter { return counter }
+
+//napi:method
+func (c *Counter) Delay(ctx context.Context, ms int32) (int32, error) {
+	if _, err := Wait(ctx, ms); err != nil {
+		return 0, err
+	}
+	return c.value.Load(), nil
+}

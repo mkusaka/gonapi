@@ -109,7 +109,7 @@ func TestSynchronousPackage(t *testing.T) {
 			t.Fatalf("unnecessary runtime code %q", unused)
 		}
 	}
-	if !strings.Contains(goCode, "unsafe.StringData(original)") || !strings.Contains(goCode, `strings.Contains(value, "\uFFFD")`) {
+	if !strings.Contains(goCode, "unsafe.StringData(original)") || !strings.Contains(goCode, `strings.Contains(string(value), "\uFFFD")`) || !strings.Contains(goCode, "f.direct = originalJS") {
 		t.Fatal("missing lossless immutable string reuse guard")
 	}
 }

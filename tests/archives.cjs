@@ -10,7 +10,8 @@ const { basename, join, resolve } = require('node:path')
 const digest = (algorithm, bytes, encoding = 'hex') => createHash(algorithm).update(bytes).digest(encoding)
 const json = file => JSON.parse(readFileSync(file, 'utf8'))
 const metadata = ['package.json', 'THIRD-PARTY-NOTICES.txt']
-const loaderFiles = [...metadata, 'index.js', 'index.mjs', 'index.d.ts'].sort()
+const loaderFiles = [...metadata, 'index.js', 'index.mjs', 'index.d.ts',
+  'stream.cjs', 'stream.mjs', 'stream.d.cts', 'stream.d.mts'].sort()
 const binaryFiles = [...metadata, 'addon.node'].sort()
 
 function createSet(root, destination) {
@@ -37,7 +38,9 @@ function createSet(root, destination) {
     const [pkg] = JSON.parse(run('npm', ['pack', path, '--json', '--ignore-scripts', '--offline']))
     assert.equal(pkg.name, meta.name)
     assert.equal(pkg.version, meta.version)
-    assert.deepEqual(pkg.files.map(file => file.path).sort(), loader ? loaderFiles : binaryFiles)
+    const expected = [...(loader ? loaderFiles : binaryFiles)]
+    if (meta.files.includes('LICENSE')) expected.push('LICENSE')
+    assert.deepEqual(pkg.files.map(file => file.path).sort(), expected.sort())
     assert.equal(basename(pkg.filename), pkg.filename)
     const bytes = readFileSync(join(destination, pkg.filename))
     const sha256 = digest('sha256', bytes)

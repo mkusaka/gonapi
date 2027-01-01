@@ -1,10 +1,49 @@
 package codegen
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/mkusaka/gonapi/internal/compiler"
 )
+
+func expectedType(t compiler.Type) string {
+	switch t.Kind {
+	case "named":
+		return expectedType(*t.Elem)
+	case "typed":
+		if t.Name == "BufferView" {
+			return "Uint8Array"
+		}
+		return t.Name
+	case "bytes":
+		return "Uint8Array or Buffer"
+	case "ptr":
+		return expectedType(*t.Elem) + " or null"
+	case "map":
+		return "object with string keys and " + expectedType(*t.Elem) + " values"
+	case "array":
+		return "array of length " + strconv.FormatInt(t.Len, 10) + " with " + expectedType(*t.Elem) + " values"
+	case "slice":
+		return "array of " + expectedType(*t.Elem) + " values"
+	case "struct":
+		return t.Name + " object"
+	case "callback":
+		return "function"
+	case "class":
+		return t.Name + " instance or null"
+	case "date":
+		return "valid Date"
+	case "bool":
+		return "boolean"
+	case "int64", "uint64":
+		return t.Kind + " bigint"
+	case "float32", "float64":
+		return "number"
+	default:
+		return t.Kind
+	}
+}
 
 var bounds = map[string]string{
 	"int": "-9007199254740991.,9007199254740991.", "uint": "0,9007199254740991.",
@@ -48,12 +87,35 @@ func (g *generator) codec(t compiler.Type) int {
 	for i, f := range fields {
 		ids[i] = g.codec(f.Type)
 	}
-	g.C("static bool in%d(napi_env e,napi_value v,frame *f,slot *s,bool borrow){", id)
+	tuple := make([]int, len(t.Tuple))
+	for i, item := range t.Tuple {
+		tuple[i] = g.codec(item)
+	}
+	g.C("static bool input%d(napi_env e,napi_value v,frame *f,slot *s,bool borrow){", id)
 	if t.Kind != "void" {
 		g.Go("func decode%d(s *C.slot,borrow bool) %s {", id, typ)
 	}
 	switch t.Kind {
 	case "void":
+	case "named":
+		g.C("REQUIRE(in%d(e,v,f,s,borrow));", elem)
+		g.Go("return (%s)(decode%d(s,borrow))", typ, elem)
+	case "callback":
+		g.C("napi_valuetype type;CHECK(napi_typeof(e,v,&type));REQUIRE(type==napi_function);s->ptr=v;")
+		g.Go("panic(\"callback input must be resolved by the entry point\")")
+	case "class":
+		g.C("const napi_type_tag tag={(uintptr_t)&api,(uintptr_t)&marker%d};REQUIRE(class_input(e,v,s,&tag));", g.classes[t.Name])
+		// Class inputs are resolved and retained by the entry point before
+		// launching async work; this codec only reads their JS identity.
+		g.Go("panic(\"class input must be resolved by the entry point\")")
+	case "date":
+		pkg := strings.TrimSuffix(typ, ".Time")
+		g.C("bool date;CHECK(napi_is_date(e,v,&date));REQUIRE(date);CHECK(napi_get_date_value(e,v,&s->number));REQUIRE(isfinite(s->number));")
+		g.Go("return %s.UnixMilli(int64(s.number)).UTC()", pkg)
+	case "tuple":
+		// Tuple codecs are only used for multiple Go return values.
+		g.C("return false;")
+		g.Go("var unused %s;return unused", typ)
 	case "ptr":
 		g.C("bool nilValue; REQUIRE(nullish(e,v,&nilValue));s->ptr=NULL;if(!nilValue){REQUIRE((s->ptr=reserve(f,1,sizeof(slot))));REQUIRE(in%d(e,v,f,s->ptr,borrow));}", elem)
 		g.Go("if s.ptr==nil{return nil};x:=decode%d((*C.slot)(s.ptr),borrow);return &x", elem)
@@ -65,10 +127,10 @@ func (g *generator) codec(t compiler.Type) int {
 			if field.Optional {
 				g.C("{napi_valuetype t;CHECK(napi_typeof(e,val,&t));if(t==napi_undefined){p[%d].bits=0;}else{", i)
 				// Optional fields use a presence slot and a separate value slot.
-				g.C("p[%d].bits=1; REQUIRE((p[%d].ptr=reserve(f,1,sizeof(slot))));REQUIRE(in%d(e,val,f,p[%d].ptr,borrow));}}", i, i, ids[i], i)
+				g.C("p[%d].bits=1; REQUIRE((p[%d].ptr=reserve(f,1,sizeof(slot))));if(!in%d(e,val,f,p[%d].ptr,borrow))return input_prefix(f,%s);}}", i, i, ids[i], i, literal("field "+field.JSName))
 				g.Go("if p[%d].bits!=0{x.%s=decode%d((*C.slot)(p[%d].ptr),borrow)}", i, field.GoName, ids[i], i)
 			} else {
-				g.C("REQUIRE(in%d(e,val,f,&p[%d],borrow));", ids[i], i)
+				g.C("if(!in%d(e,val,f,&p[%d],borrow))return input_prefix(f,%s);", ids[i], i, literal("field "+field.JSName))
 				g.Go("x.%s=decode%d(&p[%d],borrow)", field.GoName, ids[i], i)
 			}
 		}
@@ -81,11 +143,11 @@ func (g *generator) codec(t compiler.Type) int {
 		} else {
 			g.Go("x:=make(%s,int(s.len))", typ)
 		}
-		g.C("for(uint32_t i=0;i<s->len;i++){napi_value a;CHECK(napi_get_element(e,v,i,&a));REQUIRE(in%d(e,a,f,&((slot*)s->ptr)[i],borrow));}", elem)
+		g.C("for(uint32_t i=0;i<s->len;i++){napi_value a;CHECK(napi_get_element(e,v,i,&a));if(!in%d(e,a,f,&((slot*)s->ptr)[i],borrow))return input_index(f,i);}", elem)
 		g.Go("for i:=range x{x[i]=decode%d(&items(s)[i],borrow)};return x", elem)
 	case "map":
 		g.C("REQUIRE(record(e,v));napi_value keys;uint32_t n;CHECK(napi_get_all_property_names(e,v,napi_key_own_only,napi_key_enumerable|napi_key_skip_symbols,napi_key_numbers_to_strings,&keys));CHECK(napi_get_array_length(e,keys,&n));s->len=n;slot *p=reserve(f,n,2*sizeof(slot)); REQUIRE(p);s->ptr=p;")
-		g.C("for(size_t i=0;i<n;i++){napi_value key,val; CHECK(napi_get_element(e,keys,i,&key)); REQUIRE(text_in(e,key,f,&p[2*i]));CHECK(napi_get_property(e,v,key,&val));REQUIRE(in%d(e,val,f,&p[2*i+1],borrow));}", elem)
+		g.C("for(size_t i=0;i<n;i++){napi_value key,val; CHECK(napi_get_element(e,keys,i,&key)); REQUIRE(text_in(e,key,f,&p[2*i]));CHECK(napi_get_property(e,v,key,&val));if(!in%d(e,val,f,&p[2*i+1],borrow))return input_index(f,i);}", elem)
 		g.Go("x:=make(%s,int(s.len));p:=unsafe.Slice((*C.slot)(s.ptr),2*int(s.len));for i:=range int(s.len){x[readString(&p[2*i])]=decode%d(&p[2*i+1],borrow)};return x", typ, elem)
 	case "typed", "bytes":
 		el, v8, width := viewType(t)
@@ -112,6 +174,7 @@ func (g *generator) codec(t compiler.Type) int {
 		g.Go("return %s(s.number)", typ)
 	}
 	g.C("return true;}")
+	g.C("static inline bool in%d(napi_env e,napi_value v,frame *f,slot *s,bool borrow){if(input%d(e,v,f,s,borrow))return true;if(!f->diagnostic)f->diagnostic=%s;return false;}", id, id, literal("expected "+expectedType(t)))
 	if t.Kind != "void" {
 		g.Go("}")
 		g.Go("func encode%d(f *C.frame,s *C.slot,x %s){", id, typ)
@@ -120,6 +183,29 @@ func (g *generator) codec(t compiler.Type) int {
 	switch t.Kind {
 	case "void":
 		g.C("CHECK(napi_get_undefined(e,v));")
+	case "named":
+		g.Go("encode%d(f,s,(%s)(x))", elem, t.Elem.GoType())
+		g.C("REQUIRE(out%d(e,s,v));", elem)
+	case "callback":
+		g.C("return false;")
+		g.Go("panic(\"callback results are unsupported\")")
+	case "class":
+		g.Go("f.result_handle=newInstance(x);s.ptr=unsafe.Pointer(f)")
+		g.C("REQUIRE(class_output(e,s,v,%d));", g.classes[t.Name])
+	case "date":
+		// JS Date's TimeClip limit is exactly representable as a double.
+		// Compare the full Go time before UnixMilli to avoid overflow. The
+		// upper limit permits fractions of its final representable millisecond.
+		pkg := strings.TrimSuffix(typ, ".Time")
+		g.Go("if x.Before(%s.UnixMilli(-8640000000000000))||!x.Before(%s.UnixMilli(8640000000000001)){failCode(f,\"ERR_GONAPI_RESULT\",\"date out of range\");return};s.number=C.double(x.UnixMilli())", pkg, pkg)
+		g.C("CHECK(napi_create_date(e,s->number,v));")
+	case "tuple":
+		g.Go("p:=slots(f,s,%d)", len(tuple))
+		g.C("CHECK(napi_create_array_with_length(e,%d,v));slot *p=s->ptr;napi_value val;", len(tuple))
+		for i, item := range tuple {
+			g.Go("encode%d(f,&p[%d],x.F%d)", item, i, i)
+			g.C("REQUIRE(out%d(e,&p[%d],&val));CHECK(napi_set_element(e,*v,%d,val));", item, i, i)
+		}
 	case "ptr":
 		g.Go("if x==nil{s.ptr=nil;return};p:=slots(f,s,1);encode%d(f,&p[0],*x)", elem)
 		g.C("if (s->ptr)return out%d(e,s->ptr,v);CHECK(napi_get_null(e,v));", elem)
@@ -167,6 +253,10 @@ func (g *generator) codec(t compiler.Type) int {
 	g.C("return true;}")
 	if t.Kind != "void" {
 		g.Go("}")
+	}
+	if t.Kind == "callback" {
+		g.callbackCases = append(g.callbackCases, callbackCodecs{id, elem, tuple[0]})
+		g.emitCallback(id, elem, tuple[0], t)
 	}
 	return id
 }

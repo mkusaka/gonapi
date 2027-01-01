@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,8 @@ import (
 )
 
 const ZigVersion = "0.14.1"
+
+var ErrZigNotInstalled = errors.New("managed Zig missing in offline mode")
 
 type Target struct{ OS, Arch, Triple, Platform, CPU, ID string }
 
@@ -97,7 +100,11 @@ var sums = map[string]string{
 
 func Zig(ctx context.Context, offline bool) (string, error) {
 	if z := os.Getenv("GONAPI_ZIG"); z != "" {
-		return exec.LookPath(z)
+		path, err := exec.LookPath(z)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Abs(path)
 	}
 	dir, err := os.UserCacheDir()
 	if err != nil {
@@ -114,7 +121,10 @@ func Zig(ctx context.Context, offline bool) (string, error) {
 	if runtime.GOOS == "windows" {
 		ext, bin = ".zip", "zig.exe"
 	}
-	dir = filepath.Join(dir, "gonapi")
+	dir, err = filepath.Abs(filepath.Join(dir, "gonapi"))
+	if err != nil {
+		return "", err
+	}
 	dest := filepath.Join(dir, name)
 	path := filepath.Join(dest, bin)
 	ready := func() bool { st, e := os.Stat(path); return e == nil && st.Mode().IsRegular() }
@@ -122,7 +132,7 @@ func Zig(ctx context.Context, offline bool) (string, error) {
 		return path, nil
 	}
 	if offline {
-		return "", fmt.Errorf("managed Zig missing in offline mode")
+		return "", ErrZigNotInstalled
 	}
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return "", err

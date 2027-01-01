@@ -35,6 +35,7 @@ function hostSet(records) {
   assert(native, 'missing destination archive')
   const platform = native.meta
   assert.equal(main.optionalDependencies[platform.name], platform.version)
+  if (process.env.CANDIDATE_VERSION) assert.equal(main.version, process.env.CANDIDATE_VERSION)
   assert.deepEqual(platform.os, [process.platform])
   assert.deepEqual(platform.cpu, [process.arch])
   assert.equal(main.engines.node, '>=22')
@@ -109,20 +110,38 @@ async function exercise() {
     const checks = `
       if (add(4, 5) !== 9 || new Counter().increment() !== 1) throw Error('runtime mismatch')
       if (await doubleAsync(4) !== 8) throw Error('async mismatch')
+      if (typeof $gonapi.configure !== 'function' || typeof $gonapi.stats !== 'function') throw Error('missing async runtime')
+      if (typeof iterate !== 'function') throw Error('missing stream helper')
+      let closed = 0
+      const stream = iterate({next: async () => [42, true], stop: () => { closed++ }, dispose: () => { closed++ }})
+      const value = await stream.next()
+      if (value.value !== 42 || value.done) throw Error('stream helper mismatch')
+      if (!(await stream.return()).done || closed !== 2) throw Error('stream helper cleanup mismatch')
     `
     run(process.execPath, ['--input-type=commonjs', '-e', `
-      const { add, Counter, doubleAsync } = require(${name})
+      const { add, Counter, doubleAsync, $gonapi } = require(${name})
+      const { iterate } = require(${JSON.stringify(main.name + '/stream')})
       ;(async () => { ${checks} })().catch(() => { process.exitCode = 1 })
     `])
     run(process.execPath, ['--input-type=module', '-e', `
-      import { add, Counter, doubleAsync } from ${name}
+      import { add, Counter, doubleAsync, $gonapi } from ${name}
+      import { iterate } from ${JSON.stringify(main.name + '/stream')}
       ${checks}
     `])
     const consumer = `
       import type { User } from ${name}
-      import { add, makeUser, doubleAsync } from ${name}
+      import { add, makeUser, doubleAsync, $gonapi } from ${name}
+      import { iterate } from ${JSON.stringify(main.name + '/stream')}
+      const iterable = iterate({
+        next: async () => [1, true] as [number, boolean],
+        stop: () => {}, dispose: () => {}
+      })
+      const nextValue: Promise<IteratorResult<number>> = iterable.next()
+      // @ts-expect-error stream helper must be typed and yields numbers
+      const invalidValue: Promise<IteratorResult<string>> = iterable.next()
       const user: User = makeUser(1)
       const answer: Promise<number> = doubleAsync(add(user.id, user.age))
+      $gonapi.stats()
       // @ts-expect-error ensure the package didn't resolve as any
       add(user.name, user.id)
     ` + (advanced ? `

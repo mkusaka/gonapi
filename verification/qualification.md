@@ -25,7 +25,7 @@ the revision is a supervisor-provided label. Computing a digest only on the
 export does not prove that it matches the requested revision.
 
 The manifest covers go.mod, go.sum, cmd, internal, examples/basic, napi,
-the stress driver and the candidate checker. It hashes a sorted JSON map
+the stress driver, the candidate checker and the supervisor itself. It hashes a sorted JSON map
 of repository-relative file names to SHA-256 contents. A separate manifest
 covers dist. The supervisor checks the inputs before and after the run,
 including its own digest. It cannot detect a temporary substitution that

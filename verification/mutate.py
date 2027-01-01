@@ -8,6 +8,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 RULES = ROOT / "internal/verify"
 BOUND = ROOT / "internal/codegen/assets/bounds.gotxt"
+RING = ROOT / "napi"
 MUTANTS = (
     ("identifier.go", "'A' <= b", "'A' < b", "TestIdentifierAlphabet"),
     ("identifier.go", "b <= 'z'", "b < 'z'", "TestIdentifierAlphabet"),
@@ -23,6 +24,9 @@ MUTANTS = (
     ("bounds.go", "n > 2147483647", "n >= 2147483647", "TestCheckedSize"),
     ("bounds.go", "n*width > 2147483647", "n*width >= 2147483647", "TestCheckedSize"),
     ("bounds.go", "return n * width", "return n + width", "TestCheckedSize"),
+    ("ring.go", "if offset >= capacity-head", "if offset > capacity-head", "TestRingIndex"),
+    ("ring.go", "return offset - (capacity - head)", "return offset - (capacity - head) + 1", "TestRingIndex"),
+    ("ring.go", "return head + offset", "return head + offset + 1", "TestRingIndex"),
 )
 
 
@@ -44,6 +48,8 @@ def main():
         for name in ("identifier.go", "identifier_test.go"):
             (work / name).write_bytes((RULES / name).read_bytes())
         (work / "bounds.go").write_text("package verify\n" + BOUND.read_text())
+        for name in ("ring.go", "ring_test.go"):
+            (work / name).write_text((RING / name).read_text().replace("package napi", "package verify", 1))
         (work / "size_test.go").write_bytes((ROOT / "verification/size_test.gotxt").read_bytes())
         baseline = test(work)
         if baseline.returncode:
@@ -66,7 +72,7 @@ def main():
         if survivors:
             raise SystemExit(f"Survivors: {survivors}")
         if seconds := os.getenv("FUZZ_SECONDS"):
-            for target in ("FuzzCheckedSize", "FuzzPool"):
+            for target in ("FuzzCheckedSize", "FuzzPool", "FuzzRingIndex"):
                 result = test(work, f"-fuzz=^{target}$", f"-fuzztime={int(seconds)}s", "-parallel=2")
                 print(result.stdout)
                 if result.returncode:

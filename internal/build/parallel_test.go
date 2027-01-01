@@ -88,3 +88,14 @@ func TestBoundedTargetsCancelsAndDrains(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGoCompatibility(t *testing.T) {
+	for _, pair := range [][2]string{{"go1.27.5", "go1.27.4"}, {"go1.26.0", "go1.27.5"}} {
+		if err := checkGoCompatibility(pair[0], pair[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkGoCompatibility("go1.28.0", "go1.27.5"); err == nil {
+		t.Fatal("newer export format accepted without warning")
+	}
+}

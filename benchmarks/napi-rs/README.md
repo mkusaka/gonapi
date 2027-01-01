@@ -24,6 +24,7 @@ Run separate processes for async scheduling and startup.
 node benchmarks/async.cjs gonapi=dist
 node benchmarks/async.cjs napi-go=benchmarks/baseline.node
 node benchmarks/async.cjs napi-rs=benchmarks/napi-rs.node
+node benchmarks/async-matrix.cjs gonapi=dist napi-go=benchmarks/baseline.node napi-rs=benchmarks/napi-rs.node
 node benchmarks/startup.cjs gonapi=dist napi-go=benchmarks/baseline.node napi-rs=benchmarks/napi-rs.node
 ```
 

@@ -32,13 +32,15 @@ func normalizeAsset(s string) string {
 }
 
 type generator struct {
-	c, goSrc    strings.Builder
-	ids         map[string]int
-	fields      map[string][]compiler.Field
-	typed       bool
-	classes     map[string]int
-	async       bool
-	stringAlias bool
+	c, goSrc      strings.Builder
+	ids           map[string]int
+	fields        map[string][]compiler.Field
+	typed         bool
+	classes       map[string]int
+	async         bool
+	stringAlias   bool
+	callback      bool
+	callbackCases []callbackCodecs
 }
 
 func (g *generator) C(pattern string, args ...any)  { fmt.Fprintf(&g.c, pattern+"\n", args...) }
@@ -53,10 +55,14 @@ func Generate(p *compiler.Package) (map[string][]byte, error) {
 	g.classes = make(map[string]int)
 	for _, f := range p.Funcs {
 		g.async = g.async || f.Async
+		for _, param := range f.Params {
+			g.callback = g.callback || param.Type.Kind == "callback"
+		}
 		if f.Constructor {
 			id := len(g.classes)
 			g.classes[f.JSName] = id
 			g.C("static char marker%d;", id)
+			g.C("static napi_value dispose%d(napi_env e,napi_callback_info info){const napi_type_tag tag={(uintptr_t)&api,(uintptr_t)&marker%d};return class_dispose(e,info,&tag);}", id, id)
 		}
 	}
 	for _, s := range p.Structs {
@@ -65,8 +71,12 @@ func Generate(p *compiler.Package) (map[string][]byte, error) {
 	for i, f := range p.Funcs {
 		g.function(i, f)
 	}
+	g.emitCallbacks()
 	g.register(p)
-	imports := "target " + strconv.Quote(p.Path)
+	imports := "target " + strconv.Quote(p.Path) + "\n\"errors\""
+	for _, pkg := range p.Imports {
+		imports += "\n" + pkg.Alias + " " + strconv.Quote(pkg.Path)
+	}
 	if g.stringAlias {
 		imports += "\n\"strings\""
 	}
@@ -74,12 +84,15 @@ func Generate(p *compiler.Package) (map[string][]byte, error) {
 		imports += "\nnapi \"github.com/mkusaka/gonapi/napi\""
 	}
 	bridge := asset("bridge.inc")
+	if g.callback {
+		bridge += asset("callbacks.inc")
+	}
 	runtime := asset("runtime.gotxt") + "\n" + asset("bounds.gotxt") + "\n"
 	if len(g.classes) > 0 || g.async {
 		imports += "\n\"runtime/cgo\"\n\"sync\""
 	}
 	if len(g.classes) > 0 {
-		bridge += asset("classes.inc")
+		bridge = "#define GONAPI_CLASSES\n" + bridge + asset("classes.inc")
 		runtime += asset("classes.gotxt") + "\n"
 	}
 	if g.async {

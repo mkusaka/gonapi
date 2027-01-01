@@ -15,9 +15,23 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/mkusaka/gonapi/internal/toolchain"
 )
 
 type watchPaths struct{ dirs, files []string }
+
+func sourceReservation(spec commandOptions, target toolchain.Target) string {
+	return filepath.Join(spec.build.Source, ".gonapi-build-"+target.ID)
+}
+
+func reservations(spec commandOptions) []string {
+	paths := []string{spec.build.Out + ".gonapi-lock"}
+	for _, t := range spec.targets {
+		paths = append(paths, sourceReservation(spec, t))
+	}
+	return paths
+}
 
 // Re-read configuration at every poll so a failed edit can be corrected
 // without restarting dev. Keep previous dependency roots on a failed build.
@@ -65,7 +79,7 @@ func watchLoop(ctx context.Context, cwd string, args []string, spec commandOptio
 					}
 					deps = updated
 					if !spec.quiet {
-						fmt.Fprintln(os.Stderr, "gonapi: rebuilt; restart the Node process to load the new binary")
+						fmt.Fprintln(os.Stderr, "gonapi: addon ready; restart the Node process after a native replacement")
 					}
 				}
 			}
@@ -94,7 +108,24 @@ func watchFingerprint(spec commandOptions, deps watchPaths) (string, error) {
 		}
 		h.Write(content)
 	}
+	// Watch reservation presence separately from their contents. A failed
+	// build blocked by an interrupted command will retry after the maintainer
+	// safely clears the reservation, without requiring a source edit.
+	for _, reservation := range reservations(spec) {
+		st, err := os.Lstat(reservation)
+		switch {
+		case os.IsNotExist(err):
+			fmt.Fprintln(h, reservation, "unreserved")
+		case err != nil:
+			return "", err
+		default:
+			fmt.Fprintln(h, reservation, "reserved", st.Mode().Type())
+		}
+	}
 	paths := append([]string{spec.build.Source}, spec.watch...)
+	if spec.build.LicenseFile != "" {
+		paths = append(paths, spec.build.LicenseFile)
+	}
 	paths = append(paths, deps.dirs...)
 	paths = append(paths, deps.files...)
 	if spec.config != "" {
@@ -159,7 +190,7 @@ type listedPackage struct {
 // downloaded module cache are intentionally not scanned.
 func dependencyPaths(ctx context.Context, spec commandOptions) watchPaths {
 	paths := watchPaths{}
-	o := spec.build
+	o := spec.build.ForTargets(spec.targets)
 	env, err := o.Env(ctx, spec.targets[0])
 	if err != nil {
 		return paths

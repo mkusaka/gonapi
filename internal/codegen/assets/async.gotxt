@@ -5,11 +5,15 @@ type dispatcher struct {
 	closed     bool
 	head, tail *C.frame
 	jobs       map[C.uintptr_t]*work
+	maxPending int
+	limit      chan struct{}
+	running, waiting atomic.Uint32
 }
 type work struct {
 	context.Context
 	cancel context.CancelFunc
 	d      *dispatcher
+	limit  chan struct{}
 }
 
 var next atomic.Uint64
@@ -19,7 +23,26 @@ const maxPending = 4096
 
 //export goOpen
 func goOpen() C.uintptr_t {
-	return C.uintptr_t(cgo.NewHandle(&dispatcher{jobs: make(map[C.uintptr_t]*work)}))
+	return C.uintptr_t(cgo.NewHandle(&dispatcher{jobs: make(map[C.uintptr_t]*work),maxPending:maxPending}))
+}
+
+//export goConfigure
+func goConfigure(id C.uintptr_t,pending,concurrency C.uint32_t) C.int {
+	d:=cgo.Handle(id).Value().(*dispatcher)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed||len(d.jobs)!=0||pending==0||concurrency==0||concurrency>pending{return 0}
+	d.maxPending=int(pending)
+	d.limit=nil
+	if concurrency<pending{d.limit=make(chan struct{},int(concurrency))}
+	return 1
+}
+
+//export goStats
+func goStats(id C.uintptr_t,running,waiting *C.uint32_t) {
+	d:=cgo.Handle(id).Value().(*dispatcher)
+	*running=C.uint32_t(d.running.Load())
+	*waiting=C.uint32_t(d.waiting.Load())
 }
 
 //export goStart
@@ -27,11 +50,11 @@ func goStart(f *C.frame) C.uintptr_t {
 	d := cgo.Handle(f.state).Value().(*dispatcher)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed || len(d.jobs) >= maxPending {
+	if d.closed || len(d.jobs) >= d.maxPending {
 		return 0
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &work{ctx, cancel, d}
+	w := &work{Context:ctx,cancel:cancel,d:d,limit:d.limit}
 	token := C.uintptr_t(next.Add(1))
 	d.jobs[token] = w
 	live.Store(token, w)
@@ -92,21 +115,35 @@ func goTake(id C.uintptr_t) *C.frame {
 	return first
 }
 
-func launch(f *C.frame, fn func(context.Context)) {
+func launch(f *C.frame, fn func(context.Context), cleanup func()) {
 	val, _ := live.Load(f.token)
 	w := val.(*work)
+	if w.limit!=nil{w.d.waiting.Add(1)}
 	go func() {
 		returned := false
+		acquired:=false
 		// Always hand off the frame, even when user code calls runtime.Goexit.
 		defer func() {
 			if recover() != nil {
-				fail(f, "panic in Go callback")
+				failCode(f,"ERR_GONAPI_PANIC","panic in Go callback")
 			} else if !returned {
-				fail(f, "Go callback exited")
+				failCode(f,"ERR_GONAPI_EXIT","Go callback exited")
 			}
+			if acquired {
+				w.d.running.Add(^uint32(0))
+				if w.limit!=nil{<-w.limit}
+			}
+			if cleanup!=nil{cleanup()}
 			w.complete(f)
 		}()
-		if w.Err() == nil {
+		if w.limit==nil {
+			acquired=true
+		} else {
+			select {case w.limit<-struct{}{}:acquired=true;case <-w.Done():}
+			w.d.waiting.Add(^uint32(0))
+		}
+		if acquired{w.d.running.Add(1)}
+		if acquired && w.Err() == nil {
 			fn(w.Context)
 		}
 		if w.Err() != nil {

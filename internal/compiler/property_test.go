@@ -82,7 +82,7 @@ func TestDeclarationKeysProperty(t *testing.T) {
 		}
 		field := Field{JSName: string(key), Type: Type{Kind: "string"}, Optional: optional}
 		var w declarationWriter
-		w.field(field)
+		w.field(field, false)
 		suffix := ": string;\n"
 		if optional {
 			suffix = "?" + suffix

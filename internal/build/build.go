@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/version"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,11 +24,48 @@ import (
 type Options struct {
 	Source, Import, Out, Compiler string
 	Include, Tags                 []string
-	Offline, Debug, Emit          bool
+	Offline, Debug, Emit, Cache   bool
 	Meta                          pack.Meta
 	Jobs                          int
+	LicenseFile                   string
 	// Progress is optional and is called serially with a stage and target ID.
 	Progress func(stage, target string)
+}
+
+// ForTargets selects a consistent managed toolchain for portable multi-target
+// packages. Explicit compiler choices and single-target local builds retain
+// their previous behavior.
+func (o Options) ForTargets(targets []toolchain.Target) Options {
+	if (len(targets) > 1 || o.Cache && !o.Debug) && (o.Compiler == "" || o.Compiler == "auto") {
+		o.Compiler = "zig"
+	}
+	return o
+}
+
+// The importer runs inside the CLI and cannot decode newer Go export formats.
+// Resolve the toolchain in the actual source module, which may select a
+// different Go from the executable on PATH.
+func (o Options) checkGoVersion(ctx context.Context, env []string) error {
+	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION")
+	cmd.Dir = o.Source
+	cmd.Env = append(os.Environ(), env...)
+	data, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
+			return fmt.Errorf("resolve module Go toolchain with go env GOVERSION: %w\n%s", err, exit.Stderr)
+		}
+		return fmt.Errorf("resolve module Go toolchain with go env GOVERSION: %w", err)
+	}
+	return checkGoCompatibility(strings.TrimSpace(string(data)), runtime.Version())
+}
+
+func checkGoCompatibility(selected, built string) error {
+	selected, built = version.Lang(selected), version.Lang(built)
+	if selected != "" && built != "" && version.Compare(selected, built) > 0 {
+		return fmt.Errorf("source module selected %s but gonapi was built with %s; update the gonapi CLI using the newer Go toolchain", selected, built)
+	}
+	return nil
 }
 
 // Env keeps Go tests, type discovery, and native compilation on the same target.
@@ -47,8 +85,36 @@ func (o Options) Load(ctx context.Context, t toolchain.Target) (*compiler.Packag
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := o.checkGoVersion(ctx, env); err != nil {
+		return nil, nil, err
+	}
 	p, err := compiler.LoadWithContext(ctx, o.Source, compiler.Options{ImportPath: o.Import, Include: o.Include, Tags: o.Tags, Env: env})
 	return p, env, err
+}
+
+// CheckOutput reports the same output conflicts a build would reject without
+// creating a directory, lock or stage.
+func CheckOutput(out string) error {
+	out, err := filepath.Abs(out)
+	if err != nil {
+		return err
+	}
+	if filepath.Dir(out) == out {
+		return errors.New("choose a dedicated output directory")
+	}
+	if _, err = os.Lstat(out + ".gonapi-lock"); err == nil {
+		return errors.New("output is reserved: wait for the active command or inspect the .gonapi-lock directory")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err = os.Lstat(out); err == nil {
+		if !owned(out) {
+			return errors.New("output contains unmanaged or modified files; choose a new -out directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // reserveOutput serializes builds and cleanup of the same pathname. Its
@@ -173,11 +239,32 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 	if !split && len(targets) != 1 {
 		return errors.New("multiple targets require pack")
 	}
+	if genOnly {
+		o.Cache = false
+	}
+	o = o.ForTargets(targets)
 	if o.Jobs < 0 {
 		return errors.New("jobs must be nonnegative")
 	}
 	if o.Source == "" {
 		o.Source = "."
+	}
+	if o.LicenseFile != "" {
+		info, err := os.Stat(o.LicenseFile)
+		if err != nil {
+			return fmt.Errorf("inspect application license: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("application license must be a regular file")
+		}
+		data, err := os.ReadFile(o.LicenseFile)
+		if err != nil {
+			return fmt.Errorf("read application license: %w", err)
+		}
+		if len(data) == 0 {
+			return errors.New("application license file is empty")
+		}
+		o.Meta.ApplicationLicense = data
 	}
 	seen := map[string]bool{}
 	for _, t := range targets {
@@ -206,11 +293,18 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 			}
 			envs[i] = env
 		}
+		if err := o.checkGoVersion(ctx, envs[0]); err != nil {
+			return err
+		}
 		packages := make([]*compiler.Package, len(targets))
 		err := boundedTargets(ctx, len(targets), o.Jobs, func(ctx context.Context, i int) error {
 			t, env := targets[i], envs[i]
 			progress("generate", t.ID)
-			p, err := compiler.LoadWithContext(ctx, o.Source, compiler.Options{ImportPath: o.Import, Include: o.Include, Tags: o.Tags, Env: env})
+			zig := ""
+			if o.Cache && !o.Debug {
+				zig = managedCacheCompiler(env)
+			}
+			p, err := compiler.LoadWithContext(ctx, o.Source, compiler.Options{ImportPath: o.Import, Include: o.Include, Tags: o.Tags, Env: env, CacheIdentity: zig != ""})
 			if err != nil {
 				return fmt.Errorf("%s: %w", t.ID, err)
 			}
@@ -232,9 +326,42 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 				}
 			}
 			if !genOnly {
-				progress("compile", t.ID)
-				if err := o.native(ctx, t.ID, env, files, dir); err != nil {
+				key := o.nativeCacheKey(ctx, t.ID, p.CacheIdentity, zig, env, files)
+				previous := o.Out
+				if split {
+					previous = filepath.Join(previous, t.ID)
+				}
+				hit, err := o.reuseNative(previous, dir, key)
+				if err != nil {
 					return fmt.Errorf("%s: %w", t.ID, err)
+				}
+				if hit {
+					progress("cache-hit", t.ID)
+				} else {
+					if o.Cache && key == "" {
+						progress("cache-disabled", t.ID)
+					}
+					progress("compile", t.ID)
+					if err := o.native(ctx, t.ID, env, files, dir); err != nil {
+						return fmt.Errorf("%s: %w", t.ID, err)
+					}
+					if key != "" {
+						// Linking can observe source edits after package discovery.
+						// Record reuse metadata only if a fresh identity agrees.
+						after, err := compiler.LoadWithContext(ctx, o.Source, compiler.Options{ImportPath: o.Import, Include: o.Include, Tags: o.Tags, Env: env, CacheIdentity: true})
+						unchanged := err == nil
+						if unchanged {
+							freshFiles, err := codegen.Generate(after)
+							unchanged = err == nil && o.nativeCacheKey(ctx, t.ID, after.CacheIdentity, zig, env, freshFiles) == key
+						}
+						if unchanged {
+							if err := recordNative(dir, key); err != nil {
+								return fmt.Errorf("%s: %w", t.ID, err)
+							}
+						} else {
+							progress("cache-disabled", t.ID)
+						}
+					}
 				}
 			}
 			progress("done", t.ID)

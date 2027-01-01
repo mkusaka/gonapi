@@ -33,14 +33,43 @@ Use ASCII identifiers for JS exports, with a letter, underscore or dollar sign a
 | `[]byte` | `Uint8Array` input, Node Buffer result |
 | `napi.BufferView`, named napi typed arrays | `Uint8Array` or the corresponding JS typed array |
 | `*T` | `T \| null` |
+| Direct `*Class` | Instance of the annotated class, or `null` outside constructors |
+| Direct synchronous `func(T) (R, error)` | A synchronous JavaScript callback `(value: T) => R` |
 | `[]T`, `[N]T` | Array with length checked at runtime for fixed arrays |
 | `map[string]T` | Object with string keys |
-| Exported local record | TypeScript interface with one field per selected Go field |
+| Exported record | TypeScript interface with one field per selected Go field |
+| Exported named scalar or container | Its underlying supported representation |
+| `time.Time` | A JavaScript Date, with millisecond precision in UTC |
+| `time.Duration` | Signed 64-bit bigint in nanoseconds |
 | `...T` | Rest parameter, including `...byte` as separate numbers |
 
-Each function may return at most one value followed by an optional built-in `error`. A first `context.Context` parameter is implicit and changes the return type to a Promise. Non-variadic asynchronous functions accept a trailing optional options object with an AbortSignal.
+Each function may return zero or more values followed by an optional built-in
+`error`. Multiple values return a JavaScript array with a TypeScript tuple
+type in Go declaration order. A first `context.Context` parameter is implicit
+and changes the return type to a Promise. Non-variadic asynchronous functions
+accept a trailing optional options object with an AbortSignal. Standard
+asynchronous argument, setup and capacity failures reject that Promise.
+If its construction itself fails, the call can still throw.
 
-Go type aliases resolve to their target. Unsupported declarations fail before wrapper generation. Examples include generic functions, recursive structs, arbitrary interfaces, non-string map keys, and class values passed as ordinary parameters or results. Class instances can only be created by the constructor and used as method receivers.
+Go type aliases resolve to their target. Unsupported declarations fail before
+wrapper generation. Examples include generic functions, recursive value
+types, arbitrary interfaces, non-string map keys, and class handles nested
+inside containers or result tuples. An annotated class must have one
+constructor. Other exported functions and methods may take direct nullable
+class pointer parameters and return direct class pointers, including from
+async methods. The native runtime preserves shared identity and does not
+run the constructor again when returning an existing pointer. The generated
+class declaration includes a private nominal brand and an idempotent
+`dispose()` method. Both names are reserved for the binding.
+
+Callbacks must be direct synchronous parameters with the specific Go
+signature `func(T) (R, error)`, where both types are supported data (not
+callback or class handles). The TypeScript parameter uses the output
+projection of `T` and the input projection of `R`. The runtime rejects calls
+after the originating synchronous binding returns or on a different
+thread. A JavaScript exception is propagated unchanged to the original
+caller. See [runtime ownership](runtime.md#scoped-synchronous-callbacks).
+There is no unrestricted JavaScript handle or async callback API.
 
 ## Checks
 
@@ -68,9 +97,25 @@ node -e "const {measure,contains}=require('./dist'); console.log(contains(measur
 
 ## Interoperability limits
 
-A module cannot export a function named `then`, as dynamic import would treat the namespace as a thenable. The names `globalThis` and `__esModule` are reserved for type declarations and module interoperability. Methods live in separate namespaces. Locally declared types such as `Record` are valid. In that case the emitter qualifies the corresponding TypeScript built-in through `globalThis`.
+A module cannot export a function named `then`, as dynamic import would treat the namespace as a thenable. The names `globalThis`, `__esModule` and `$gonapi` are reserved for type declarations and module interoperability. Methods live in separate namespaces, but a class method also cannot bind as `then`: Promise resolution treats callable `then` properties as thenables and would not deliver the class object. Use `name=...` to rename such methods. Locally declared types such as `Record` are valid. In that case the emitter qualifies the corresponding TypeScript built-in through `globalThis`.
 
-Records must use supported field types, even inside a generic alias. For other packages' named records or scalar definitions, adapt to a local record or underlying scalar in a wrapper. Fixed array lengths and integer ranges are runtime checks. Nested byte slices use the wider `Uint8Array` declaration so records can be used in both directions.
+Records must use supported field types, even inside a generic alias.
+Exported scalar, container and record types from ordinary imported packages
+are supported without application wrappers. Imports used by generated Go
+receive deterministic aliases. Foreign record TypeScript names include
+the declared package name and a suffix if needed to avoid collisions.
+Private fields and omitted fields are never projected. These are data
+records, so library types with private invariants may need an explicit
+adapter. Fixed array lengths and integer ranges are runtime checks.
+
+Input records permit optional fields to be omitted and accept `Uint8Array`
+for owned bytes. When output types differ, the declaration file also
+includes a result interface, with a name derived from the input name and
+`Result`. Required output fields are present and owned byte results are
+typed as Node Buffers even when nested. Unchanged record shapes share the
+same interface. Date conversion rejects an invalid JavaScript Date, drops
+Go sub-millisecond precision on output, and rejects dates outside the
+JavaScript range.
 
 ## Matching the build context
 

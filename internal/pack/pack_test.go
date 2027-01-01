@@ -98,3 +98,104 @@ func TestSingleAndSplitMetadata(t *testing.T) {
 		t.Fatal(platform)
 	}
 }
+
+func TestExplicitApplicationLicense(t *testing.T) {
+	target, err := toolchain.Parse("darwin-arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &compiler.Package{Name: "app"}
+	meta := Meta{Name: "app", Version: "1.0.0", License: "MIT", ApplicationLicense: []byte("selected license")}
+	roots, err := Files(p, meta, []toolchain.Target{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range []map[string][]byte{roots, PlatformFiles(meta, target)} {
+		if !bytes.Equal(files["LICENSE"], meta.ApplicationLicense) {
+			t.Fatal("license absent")
+		}
+		var manifest Meta
+		if err := json.Unmarshal(files["package.json"], &manifest); err != nil {
+			t.Fatal(err)
+		}
+		if manifest.License != meta.License || bytes.Contains(files["package.json"], meta.ApplicationLicense) {
+			t.Fatal("unexpected license metadata")
+		}
+		found := false
+		for _, file := range manifest.Files {
+			if file == "LICENSE" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("application license missing from package allowlist")
+		}
+	}
+}
+
+func TestAsyncRuntimeESM(t *testing.T) {
+	p := &compiler.Package{Name: "app", Funcs: []compiler.Func{{JSName: "work", Result: compiler.Type{Kind: "void"}, Async: true}}}
+	files, err := Files(p, Meta{Name: "app"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(files["index.mjs"]), "export const $gonapi = binding.$gonapi") {
+		t.Fatal("missing async runtime ESM export")
+	}
+	p.Funcs[0].Async = false
+	files, err = Files(p, Meta{Name: "app"}, nil)
+	if err != nil || strings.Contains(string(files["index.mjs"]), "$gonapi") {
+		t.Fatal("sync-only package exposed async runtime", err)
+	}
+}
+
+func TestStreamSubpath(t *testing.T) {
+	target, err := toolchain.Parse("linux-x64-gnu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &compiler.Package{Name: "app"}
+	meta := Meta{Name: "app"}
+	names := []string{"stream.cjs", "stream.mjs", "stream.d.cts", "stream.d.mts"}
+	for _, targets := range [][]toolchain.Target{nil, {target}} {
+		files, err := Files(p, meta, targets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got Meta
+		if err := json.Unmarshal(files["package.json"], &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Exports == nil || got.Exports.Main.Types != "./index.d.ts" || got.Exports.Stream.Import != (StreamEntry{"./stream.d.mts", "./stream.mjs"}) || got.Exports.Stream.Require != (StreamEntry{"./stream.d.cts", "./stream.cjs"}) {
+			t.Fatal("incorrect stream export conditions")
+		}
+		for _, name := range names {
+			found := false
+			for _, file := range got.Files {
+				found = found || file == name
+			}
+			if !found || len(files[name]) == 0 {
+				t.Fatalf("missing stream asset %s", name)
+			}
+		}
+		if !bytes.Equal(files["stream.d.cts"], files["stream.d.mts"]) {
+			t.Fatal("module formats disagree in declared API")
+		}
+		if bytes.Contains(files["stream.cjs"], []byte("addon.node")) || bytes.Contains(files["stream.mjs"], []byte("index.js")) {
+			t.Fatal("stream adapter loads native binding")
+		}
+	}
+	platform := PlatformFiles(meta, target)
+	var got Meta
+	if err = json.Unmarshal(platform["package.json"], &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Exports != nil {
+		t.Fatal("platform dependency exports a root helper")
+	}
+	for _, name := range names {
+		if _, ok := platform[name]; ok {
+			t.Fatalf("platform contains root helper %s", name)
+		}
+	}
+}

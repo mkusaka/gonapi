@@ -5,6 +5,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #ifdef _WIN32
 #include <windows.h>
 #define SYMBOL(name) GetProcAddress(GetModuleHandleW(NULL), name)
@@ -41,15 +42,60 @@ typedef struct {
   pending_call *head, *creating;
   uintptr_t state;
   size_t pending;
+  size_t max_pending,max_concurrency,max_input_bytes;
+  uint64_t admitted,rejected,delivered,failed;
   napi_threadsafe_function events;
+  napi_ref *classes;
+  size_t class_count;
+  void *transferring;
 } owner;
 
-static napi_value failure(napi_env e, const char *message, bool argument) {
+static napi_value failure_code(napi_env e, const char *message, const char *code, bool argument) {
   bool pending = false;
   napi_is_exception_pending(e, &pending);
   if (!pending) {
-    if (argument) napi_throw_type_error(e, "ERR_INVALID_ARG_TYPE", message);
-    else napi_throw_error(e, "ERR_GONAPI", message);
+    if (argument) napi_throw_type_error(e, code, message);
+    else napi_throw_error(e, code, message);
+  }
+  return NULL;
+}
+static napi_value failure(napi_env e, const char *message, bool argument) {
+  return failure_code(e,message,argument ? "ERR_INVALID_ARG_TYPE" : "ERR_GONAPI",argument);
+}
+
+// Collect diagnostic context only as failed conversions unwind. Never
+// stringify a JS value (which could invoke user code or expose its data).
+static bool input_prefix(frame *f,const char *prefix) {
+  const char *detail=f->diagnostic ? f->diagnostic : "invalid value";
+  size_t n=strlen(prefix), m=strlen(detail);
+  if(n>384 || m>384 || n+m+3>768) return false;
+  size_t limit=f->input_limit;f->input_limit=0;
+  char *p=reserve(f,n+m+3,1);
+  f->input_limit=limit;
+  if(p){memcpy(p,prefix,n);memcpy(p+n,": ",2);memcpy(p+n+2,detail,m+1);f->diagnostic=p;}
+  return false;
+}
+static bool input_index(frame *f,size_t index) {
+  char label[32];
+  snprintf(label,sizeof(label),"[%zu]",index);
+  return input_prefix(f,label);
+}
+
+// Shared by the sync throw and async rejection paths. A Go error can
+// contain NUL; use its recorded byte length rather than a C string read.
+static bool error_value(napi_env e,const char *message,size_t len,const char *code,bool argument,napi_value *value) {
+  napi_value text,c;
+  if(napi_create_string_utf8(e,message,len,&text)!=napi_ok ||
+     napi_create_string_utf8(e,code,NAPI_AUTO_LENGTH,&c)!=napi_ok) return false;
+  return (argument ? napi_create_type_error(e,c,text,value) : napi_create_error(e,c,text,value))==napi_ok;
+}
+static napi_value callback_error(napi_env e,const frame *f) {
+  bool pending=false;
+  napi_is_exception_pending(e,&pending);
+  if(!pending){
+    napi_value error;
+    if(error_value(e,f->error,f->error_len,f->error_code ? f->error_code : "ERR_GONAPI",false,&error))
+      napi_throw(e,error);
   }
   return NULL;
 }
@@ -86,7 +132,9 @@ static bool text_input(napi_env e, napi_value v, frame *f, slot *s, bool direct)
       // The arena capacity and offset are multiples of eight. Even
       // rounded up, n+1 fits exactly where we wrote the string.
       s->ptr = p;
-      f->used += (n + 8) & ~(size_t)7;
+      size_t bytes=(n+8)&~(size_t)7;
+      REQUIRE(input_charge(f,bytes));
+      f->used += bytes;
       s->len = n;
       return true;
     }

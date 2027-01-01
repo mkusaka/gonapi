@@ -68,8 +68,20 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("use toolchain install")
 		}
 		fmt.Fprintln(os.Stderr, "gonapi: preparing managed Zig "+toolchain.ZigVersion)
-		if _, err := toolchain.Zig(ctx, false); err != nil {
+		z, err := toolchain.Zig(ctx, false)
+		if err != nil {
 			return err
+		}
+		out, err := probeCommand(ctx, "", nil, z, "version")
+		if err != nil {
+			return fmt.Errorf("Zig version probe failed; inspect the managed cache or GONAPI_ZIG: %w", err)
+		}
+		v := strings.TrimSpace(string(out))
+		if os.Getenv("GONAPI_ZIG") == "" && v != toolchain.ZigVersion {
+			return errors.New("managed Zig version does not match the pinned version; inspect and reinstall the cached distribution")
+		}
+		if os.Getenv("GONAPI_ZIG") != "" {
+			fmt.Fprintln(os.Stderr, "gonapi: using external GONAPI_ZIG; managed checksum verification does not apply")
 		}
 		fmt.Println("Zig ready")
 		return nil
@@ -97,7 +109,7 @@ func run(ctx context.Context, args []string) error {
 	case "doctor":
 		return doctor(ctx, spec)
 	case "explain":
-		p, _, err := spec.build.Load(ctx, spec.targets[0])
+		p, _, err := spec.build.ForTargets(spec.targets).Load(ctx, spec.targets[0])
 		if err != nil {
 			return err
 		}
@@ -125,15 +137,17 @@ func run(ctx context.Context, args []string) error {
 
 func buildNow(ctx context.Context, cmd string, spec commandOptions) error {
 	if !spec.quiet {
-		spec.build.Progress = func(stage, target string) {
-			if target != "" {
-				fmt.Fprintf(os.Stderr, "gonapi: %s %s\n", stage, target)
-			} else {
-				fmt.Fprintln(os.Stderr, "gonapi:", stage)
-			}
-		}
+		spec.build.Progress = printProgress
 	}
 	return spec.build.Run(ctx, spec.targets, cmd == "gen", cmd == "pack" || spec.all)
+}
+
+func printProgress(stage, target string) {
+	if target != "" {
+		fmt.Fprintf(os.Stderr, "gonapi: %s %s\n", stage, target)
+	} else {
+		fmt.Fprintln(os.Stderr, "gonapi:", stage)
+	}
 }
 
 func runGoTests(ctx context.Context, spec commandOptions) error {
@@ -141,7 +155,7 @@ func runGoTests(ctx context.Context, spec commandOptions) error {
 	if t.OS != runtime.GOOS || t.Arch != runtime.GOARCH {
 		return errors.New("test requires the host target")
 	}
-	env, err := spec.build.Env(ctx, t)
+	env, err := spec.build.ForTargets(spec.targets).Env(ctx, t)
 	if err != nil {
 		return err
 	}

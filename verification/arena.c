@@ -21,6 +21,25 @@ typedef struct {
 } sample;
 
 int main(void) {
+  // A configured async budget counts rounded requests, including unused
+  // padding, independently of the inline/overflow storage decision.
+  {
+    frame f={0};
+    f.input_limit=1056;
+    assert(reserve(&f,1023,1));
+    assert(f.input_used==1024);
+    assert(reserve(&f,5,4));
+    assert(f.input_used==1048);
+    assert(!reserve(&f,9,1));
+    assert(f.input_exceeded && f.input_used==1048);
+    assert(reserve(&f,8,1));
+    assert(f.input_used==f.input_limit);
+    assert(!reserve(&f,1,1));
+    f.input_limit=0;
+    assert(reserve(&f,4096,1));
+    assert(f.input_used==1056);
+    dispose(&f);
+  }
   for (unsigned round=0; round<32; ++round) {
     frame f = {0};
     sample samples[512];

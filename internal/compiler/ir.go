@@ -3,13 +3,22 @@
 // pointer size. Its slices use deterministic source order.
 package compiler
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
 type Package struct {
 	Path, Name string
 	Funcs      []Func
 	Structs    []Struct
+	Imports    []Import
+	// CacheIdentity is internal build evidence and never part of the declaration surface.
+	CacheIdentity string
 }
+
+// Import assigns each accessed foreign package a deterministic Go alias.
+type Import struct{ Path, Alias string }
 
 type Func struct {
 	GoName, JSName          string
@@ -36,12 +45,17 @@ type Struct struct {
 // Struct types index Package.Structs by Name. Typed views use the napi package.
 type Type struct {
 	Kind, Name string
+	GoName     string
 	Elem       *Type
 	Len        int64
+	Tuple      []Type
 }
 
 // GoType renders the target wrapper's Go type with fixed import aliases.
 func (t Type) GoType() string {
+	if t.GoName != "" {
+		return t.GoName
+	}
 	switch t.Kind {
 	case "bytes":
 		return "[]byte"
@@ -57,6 +71,14 @@ func (t Type) GoType() string {
 		return "map[string]" + t.Elem.GoType()
 	case "array":
 		return "[" + strconv.FormatInt(t.Len, 10) + "]" + t.Elem.GoType()
+	case "tuple":
+		var b strings.Builder
+		b.WriteString("struct{")
+		for i, elem := range t.Tuple {
+			b.WriteString("F" + strconv.Itoa(i) + " " + elem.GoType() + ";")
+		}
+		b.WriteByte('}')
+		return b.String()
 	case "void":
 		return ""
 	default:

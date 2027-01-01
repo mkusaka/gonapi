@@ -2,9 +2,10 @@
 
 For release evidence, use the [continuous qualification supervisor](qualification.md) to check the process lifetime, binary identity and raw log.
 
-The proof checks the production identifier classifier and the allocation helpers
-that the generator embeds into each addon's Go wrapper. The script stages the
-two sources in one package, adding only a package clause to the wrapper fragment.
+The proof checks the production identifier classifier, the allocation helpers
+that the generator embeds into each addon's Go wrapper, and the bounded stream
+ring index. The script stages the three sources in one package, adjusting only
+package clauses.
 Gobra runs with overflow checking enabled. The v26.09 image is pinned by digest.
 
 Run from the repository root.
@@ -12,6 +13,7 @@ Run from the repository root.
 ```sh
 bash verification/prove.sh
 python3 verification/mutate.py
+python3 -B verification/arena_mutation.py
 FUZZ_SECONDS=15 bash verification/fuzz.sh
 go test -race ./...
 ```
@@ -34,16 +36,27 @@ to build or use gonapi.
   and keeps eight-byte alignment if it was aligned initially. A failure
   leaves it unchanged. Capacity and size are bounded by the maximum signed
   32-bit byte count. The corresponding C allocator remains outside the proof.
+- For any positive signed-int ring capacity and valid head/offset, the
+  production ring index lies in the ring and wraps exactly once when needed.
+  The helper never adds two values unless the sum is below capacity, including
+  capacities that are possible for zero-sized Go values.
 - These contracts do not establish memory safety of C pointers, V8 lifetimes,
   concurrent cleanup or any external runtime. Those require integration tests.
 
 ## Regression checks
 
-The mutation runner creates a disposable module for the exact two sources,
+The mutation runner creates a disposable module for the exact three sources,
 executes the unmodified tests, then changes one expression at a time. A mutant
 counts as killed only when the selected test fails. A stale search pattern,
 surviving change or compilation failure fails the run. The score covers this
 curated mutant set only.
+
+The C arena has a separate deterministic property test covering thousands of
+variable-width allocations, aligned and disjoint live ranges, retained data,
+arithmetic rejection, the async input budget and disposal. Its mutation
+runner checks inline/overflow cursor advancement and budget accounting.
+CI additionally runs the C control under AddressSanitizer and
+UndefinedBehaviorSanitizer. This is native testing, not a formal C proof.
 
 The byte classifier is checked exhaustively. A deterministic property test
 compares size calculations to arbitrary-precision arithmetic, including inputs
@@ -71,11 +84,14 @@ node --expose-gc verification/stress.cjs --full
 After warmup, the full profile runs at least ten rounds of one million
 synchronous calls, 100,000 promises in batches of up to 64 and 100 worker
 terminations in groups of four. Each round checks cancellation, a class
-instance, buffer copying and subsequent async progress. Warmup and each
+instance shared between multiple wrappers, disposal, record-vector conversion,
+buffer copying and subsequent async progress. Warmup and each
 round have separate 120-second watchdogs. Each completed round records
-cumulative workload counts and post-GC process memory in bytes.
+cumulative workload counts, per-stage durations for diagnostics, and post-GC
+process memory in bytes.
 
-Each worker calls eight five-minute waits and sends a readiness message.
+Each worker calls eight five-minute waits, starts an async method on an
+aliased class instance, disposes both wrappers and sends a readiness message.
 The waits exceed the round watchdog so a delayed parent should still find
 pending work. Both fulfillment and rejection handlers increment a shared
 atomic counter. After receiving readiness, the parent terminates the worker

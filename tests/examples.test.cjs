@@ -63,6 +63,34 @@ test('binary digest agrees with Node for empty and offset views', () => {
   }
 })
 
+test('ordinary Go reader exposes cancellable pulls and independently owned chunks', async () => {
+  const { Reader } = build('io')
+  const input = Buffer.from('abcdef')
+  const reader = new Reader(input)
+  input.fill(0)
+  try {
+    await assert.rejects(reader.read(0), { code: 'ERR_READER_LIMIT' })
+    const controller = new AbortController()
+    controller.abort()
+    await assert.rejects(reader.read(2, { signal: controller.signal }), { name: 'AbortError', code: 'ABORT_ERR' })
+    const [first, done] = await reader.read(3)
+    assert.equal(done, false)
+    assert(Buffer.isBuffer(first))
+    assert.equal(first.toString(), 'abc')
+    first.fill(0)
+    const [second, finished] = await reader.read(3)
+    assert.equal(finished, false)
+    assert.equal(second.toString(), 'def')
+    assert.deepEqual(await reader.read(3), [Buffer.alloc(0), true])
+    reader.close()
+    reader.close()
+    await assert.rejects(reader.read(3), { code: 'ERR_READER_CLOSED' })
+  } finally {
+    reader.close()
+    reader.dispose()
+  }
+})
+
 test('a new project honors config, replaces generated files and protects edits', () => {
   const project = join(scratch, 'sample project')
   run(cli, ['new', project])

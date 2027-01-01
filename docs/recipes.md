@@ -72,6 +72,63 @@ Both return independent Buffers. Borrowing is available only for the final
 direct synchronous view. See [ownership](runtime.md#ownership) before
 mutating or storing input data.
 
+## Adapt an existing io.Reader
+
+Arbitrary Go interfaces such as `io.Reader` and `io.Writer` are not
+JavaScript boundary types. Keep the existing implementation and adapt it
+through a small concrete class instead. The [Reader example](../examples/io/reader.go)
+wraps any ordinary `io.Reader` in Go, exposing:
+
+- `new Reader(buffer)` for the example's in-memory reader. Adapt this
+  class in the binding package; a Go factory in that package may return
+  `WrapReader(existingReader)` instead, transferring its ownership.
+- `reader.read(limit, { signal })` returning a Promise of
+  `[Buffer, boolean]`, an owned byte chunk and a done flag. The example
+  bounds each chunk to 1 MiB.
+- `reader.close()` to close the underlying resource, then
+  `reader.dispose()` to release the native binding handle.
+
+```sh
+go run ./cmd/gonapi build -source ./examples/io -out dist/io
+node --input-type=module <<'JS'
+import { Reader } from './dist/io/index.mjs'
+const reader = new Reader(Buffer.from('existing Go reader'))
+try {
+  const chunks = []
+  for (;;) {
+    const [chunk, done] = await reader.read(8)
+    if (done) break
+    chunks.push(chunk)
+  }
+  console.log(Buffer.concat(chunks).toString())
+} finally {
+  try { reader.close() }
+  finally { reader.dispose() }
+}
+JS
+```
+
+Go's Read contract permits returning bytes together with an error. The
+adapter yields those bytes first and reports EOF as done, or another
+terminal error as a rejected Promise, on the following pull. It treats all
+non-EOF errors as terminal; adapt this if a particular source defines
+recoverable errors. It uses
+`napi.Error{Code: "ERR_READER_READ", Message: "reader failed", Cause: err}`
+so Go can still check the original error with `errors.Is` or `errors.As`,
+while JavaScript receives a stable code and public message only.
+
+An ordinary blocking Read cannot be interrupted just by canceling a
+context. The adapter checks the context before reading and between
+empty reads; a read already in progress needs source-specific cancellation,
+such as a supported read deadline or context-aware operation. A canceled
+Promise also cannot roll back bytes consumed by a completed read. Native
+methods on one instance are serialized: await each pull before closing the
+reader, and arrange interruption separately if the source can block.
+The example's Close is synchronous; use a context-aware async adaptation
+instead if closing the real resource may block.
+For streams of Go-owned application events instead of byte reads, see
+[bounded event streams](runtime.md#bounded-event-streams).
+
 ## Check a concrete generic wrapper
 
 ```sh
@@ -115,7 +172,7 @@ invoking the next method when order matters.
 node --test tests/examples.test.cjs
 ```
 
-This suite builds a temporary CLI and loads five generated native modules.
+This suite builds a temporary CLI and loads six generated native modules.
 It also compares [the digest example](../examples/digest/digest.go) with
 Node on empty and offset byte views. For a real offline npm installation and
 TypeScript test, follow the [platform dry run](release.md#platform-dry-run).

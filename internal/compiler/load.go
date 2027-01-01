@@ -3,6 +3,7 @@ package compiler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -24,6 +25,8 @@ type Options struct {
 	Include    []string
 	Env        []string
 	Tags       []string
+	// CacheIdentity requests dependency build IDs for opt-in native reuse.
+	CacheIdentity bool
 }
 
 func Load(dir string) (*Package, error) { return LoadWith(dir, Options{}) }
@@ -40,7 +43,13 @@ func LoadWithContext(ctx context.Context, dir string, opts Options) (*Package, e
 	if path == "" {
 		path = "."
 	}
-	args := []string{"list", "-export", "-json=ImportPath,Name,Dir,GoFiles,CgoFiles,Export"}
+	fields := "ImportPath,Name,Dir,GoFiles,CgoFiles,Export"
+	args := []string{"list", "-export"}
+	if opts.CacheIdentity {
+		args = append(args, "-deps")
+		fields += ",DepOnly,Standard,BuildID,CFiles,CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,Module"
+	}
+	args = append(args, "-json="+fields)
 	if len(opts.Tags) > 0 {
 		args = append(args, "-tags="+strings.Join(opts.Tags, ","))
 	}
@@ -58,17 +67,32 @@ func LoadWithContext(ctx context.Context, dir string, opts Options) (*Package, e
 		}
 		return nil, fmt.Errorf("load Go package: %w", err)
 	}
-	type listing struct {
-		ImportPath, Name, Dir, Export string
-		GoFiles, CgoFiles             []string
-	}
-	var root listing
+	var root packageListing
+	var deps []packageListing
+	found := false
 	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := dec.Decode(&root); err != nil {
-		return nil, fmt.Errorf("expected one importable package: %w", err)
+	for {
+		var p packageListing
+		err := dec.Decode(&p)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read Go package listing: %w", err)
+		}
+		if opts.CacheIdentity {
+			deps = append(deps, p)
+		}
+		if p.DepOnly {
+			continue
+		}
+		if found {
+			return nil, fmt.Errorf("expected one Go package, found multiple")
+		}
+		root, found = p, true
 	}
-	if dec.More() {
-		return nil, fmt.Errorf("expected one Go package, found multiple")
+	if !found {
+		return nil, fmt.Errorf("expected one importable package, found none")
 	}
 	if root.Name == "" || root.Name == "main" {
 		return nil, fmt.Errorf("expected an importable Go package (not package main)")
@@ -96,5 +120,94 @@ func LoadWithContext(ctx context.Context, dir string, opts Options) (*Package, e
 		}
 		src = append(src, file)
 	}
-	return analyze(fset, src, pkg, opts.Include)
+	result, err := analyze(fset, src, pkg, opts.Include)
+	if err == nil && opts.CacheIdentity {
+		result.CacheIdentity = dependencyIdentity(deps)
+	}
+	return result, err
+}
+
+type packageListing struct {
+	ImportPath, Name, Dir, Export, BuildID     string
+	DepOnly, Standard                          bool
+	GoFiles, CgoFiles                          []string
+	CFiles, CXXFiles, MFiles, HFiles, FFiles   []string
+	SFiles, SwigFiles, SwigCXXFiles, SysoFiles []string
+	Module                                     *cacheModule
+}
+
+// Go compile action IDs cover selected source and transitive Go package
+// inputs, but do not promise to track external native libraries and headers.
+// Only standard-library native code from the selected Go installation is
+// eligible here. Empty identity deliberately disables output reuse.
+func dependencyIdentity(deps []packageListing) string {
+	ids := make(map[string]string, len(deps))
+	modules := map[string]*cacheModule{}
+	inputs := map[string]string{}
+	for _, p := range deps {
+		if p.ImportPath == "unsafe" && p.Standard && p.BuildID == "" {
+			continue
+		}
+		if p.ImportPath == "" || p.BuildID == "" {
+			return ""
+		}
+		if !p.Standard && len(p.CgoFiles)+len(p.CFiles)+len(p.CXXFiles)+len(p.MFiles)+len(p.HFiles)+len(p.FFiles)+len(p.SFiles)+len(p.SwigFiles)+len(p.SwigCXXFiles)+len(p.SysoFiles) != 0 {
+			return ""
+		}
+		ids[p.ImportPath] = p.BuildID
+		if p.Module != nil {
+			m := p.Module
+			if !hashModuleFiles(m, inputs) {
+				return ""
+			}
+			modules[m.Path] = m
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(struct {
+		IDs     map[string]string
+		Modules map[string]*cacheModule
+		Inputs  map[string]string
+	}{ids, modules, inputs})
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+// Module metadata and go.mod bytes may determine linker-only settings
+// independently of a package's compile action ID.
+type cacheModule struct {
+	Path, Version, GoVersion, GoMod, Dir, Sum, GoModSum string
+	Main                                                bool
+	Replace                                             *cacheModule
+}
+
+func hashModuleFiles(m *cacheModule, inputs map[string]string) bool {
+	if m == nil {
+		return true
+	}
+	path := m.GoMod
+	if path != "" {
+		if _, ok := inputs[path]; !ok {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return false
+			}
+			inputs[path] = fmt.Sprintf("%x", sha256.Sum256(b))
+			if filepath.Base(path) == "go.mod" {
+				sum := filepath.Join(filepath.Dir(path), "go.sum")
+				b, err := os.ReadFile(sum)
+				if err != nil && !os.IsNotExist(err) {
+					return false
+				}
+				if err == nil {
+					inputs[sum] = fmt.Sprintf("%x", sha256.Sum256(b))
+				}
+			}
+		}
+	}
+	return hashModuleFiles(m.Replace, inputs)
 }

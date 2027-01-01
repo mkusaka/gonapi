@@ -35,6 +35,23 @@ Type checking requires the generated declarations and the development
 dependencies installed by npm. The sample has one valid call and one
 expected type error.
 
+The starter function needs no gonapi Go dependency. When adding helper
+types such as `napi.BufferView`, `napi.Error` or `napi.Stream[T]`, import
+`github.com/mkusaka/gonapi/napi` and use the same gonapi module revision
+as the installed CLI. For a development checkout, obtain its revision
+with `git rev-parse HEAD` in the gonapi checkout, then run from the addon
+module:
+
+```sh
+go get github.com/mkusaka/gonapi/napi@REVISION
+```
+
+Replace REVISION with that commit. For a released CLI use its version
+tag instead; `gonapi version` reports the CLI version. A local Go
+workspace can also include both the addon module and the gonapi checkout
+for development without a remote download. Do not commit machine-specific
+workspace paths to a public repository.
+
 ## Diagnose the environment
 
 ```sh
@@ -49,17 +66,40 @@ as the build. It probes the Go and Node versions, checks the module,
 identifies missing prerequisites and resolves the selected C compiler.
 It inspects the managed Zig cache without downloading. An unresolved
 compiler has a suggested remedy. Use `gonapi toolchain install` to prefetch
-Zig. A matching installed copy does not require a separate GCC or Clang.
+Zig, or let an online build fetch it automatically. A matching installed
+copy does not require a separate GCC or Clang. In offline mode, prefetch
+the pinned Zig distribution and the Go module cache (including checksums)
+first. The CLI preserves Go checksum verification.
 
-The version checks require the CLI and Go executable to share a release
-series and recommend the same patch release. The actual package loader
-still needs compatible Go export data. Node.js 22, 24 and 26 are tested
-release lines. Other lines at or above 22 receive a warning.
+The managed distribution is stored in a versioned gonapi directory
+within the platform user cache. An online prerequisite check warns if
+this distribution is absent, while an offline check fails with a remedy.
+If a previously installed copy fails the version or link probe, ensure
+no downloads or builds are active and inspect or move aside only that
+versioned cache directory before running toolchain install again.
+Preserve any files required for recovery. An explicit GONAPI_ZIG executable
+override bypasses the managed download and checksum verification
+and must be trusted independently.
+
+The prerequisite version check evaluates the selected source with the
+local Go executable and does not trigger automatic Go toolchain downloads.
+The CLI and source compiler should use matching Go releases. Online
+builds honor Go's normal toolchain selection and reject a newer release
+series than the CLI can decode. Earlier supported Go series receive a
+warning because export format compatibility still needs a successful
+build. Node.js 22, 24 and 26 are tested release lines. Other lines at or
+above 22 receive a warning.
+
+Doctor also inspects configured output ownership and temporary build
+reservations without replacing or deleting any data. If it reports
+a reservation, follow [build recovery](release.md#build-interruptions-and-recovery)
+before retrying.
 
 Doctor returns exit status one for a required failed check. Optional
-warnings do not block readiness. JSON report schema 1 includes host,
-CLI Go version, mode (prerequisites or link), ready, and an array of diagnostic records containing
-code, status, an optional target, message and an optional hint.
+warnings do not block readiness. JSON report includes schemaVersion (currently 1), host, cliGoVersion,
+mode (prerequisites or link), ready, and a checks array of diagnostic
+records containing code, status, an optional target, message and
+an optional hint.
 Status values are ok, info, warning, error and skipped.
 The report omits compiler commands and filesystem paths.
 If configuration parsing fails, JSON mode reports a fixed configuration
@@ -88,6 +128,7 @@ name = "@example/math"
 version = "0.1.0"
 source = "native"
 description = "Native mathematical operations"
+# Set license and license_file when the application license is chosen.
 
 [build]
 compiler = "auto"
@@ -105,7 +146,7 @@ go_args = ["-count=1"]
 
 [dev]
 interval_ms = 500
-watch = ["../shared"]
+watch = ["shared"]
 ```
 
 The test command runs Go tests from the selected source, builds the
@@ -122,9 +163,101 @@ managed output directories.
 
 Packages can supply metadata in gonapi.toml or with the matching CLI
 flags. Options include name, version, description, license, repository,
-homepage and author. Build configuration can set compiler, jobs, targets,
-tags, offline, debug, emit_c and napi_version. Explicit flags override
-configured values.
+homepage and author. Set package.license_file or use -license-file to
+include the application's chosen license as LICENSE in the generated
+archives. This is independent of the license metadata and bundled
+component notices. Build configuration can set compiler, jobs, cache,
+targets, tags, offline, debug, emit_c and napi_version. Explicit flags
+override configured values.
+
+## Reuse a Go module in a monorepo
+
+A Go package can use other local modules without changing their source.
+For example, use a project root containing gonapi.toml and the Node
+consumer, with native and shared as sibling Go modules. In shared/go.mod:
+
+```go
+module example.com/shared
+
+go 1.27.5
+```
+
+Define an ordinary function in shared/math.go:
+
+```go
+package shared
+
+func Add(a, b float64) float64 { return a + b }
+```
+
+After creating the bridge module (with go mod init example.com/native
+from native), add the local dependency without fetching a repository:
+
+```sh
+cd native
+go mod edit -require=example.com/shared@v0.0.0
+go mod edit -replace=example.com/shared=../shared
+cd ..
+```
+
+A wrapper in native/addon.go adapts the Go API and can expose native
+signatures and names independently of the library:
+
+```go
+package addon
+
+import "example.com/shared"
+
+//napi:export
+func Add(a, b float64) float64 { return shared.Add(a, b) }
+```
+
+Using the monorepo configuration with package.source set to native,
+run gonapi build and load the generated dist package. The Node test
+can call the addon directly. To bind the unmodified library function
+instead, run:
+
+```sh
+gonapi build -import example.com/shared -include Add
+node -e "console.log(require('./dist').add(20, 22))"
+```
+
+The source module still supplies Go's module graph and local replacement.
+The compiler accepts workspace modules in the same way. Unsupported
+external signature types need adaptation in a local wrapper; see the
+[compiler contract](compiler.md). Dev mode discovers the local imported
+packages and workspace metadata after successful builds. Explicit dev.watch
+roots can include sibling modules before their imports become valid.
+
+## Portable builds and optional incremental output
+
+```sh
+gonapi toolchain install
+gonapi pack -all -compiler zig -offline
+gonapi build -compiler zig -cache
+gonapi build -compiler zig -cache=false
+```
+
+Auto mode uses an available local system compiler on a single host
+build without the optional incremental cache. On a multi-target build
+or pack it selects managed Zig for all targets, including the host, with
+bounded parallel target work. A cache-enabled non-debug build in auto
+mode also selects managed Zig.
+The jobs flag controls this parallelism. An explicit compiler choice
+takes precedence. The managed Linux target requests the glibc 2.28
+toolchain baseline; qualify the actual native output on the supported
+deployment systems.
+
+Enable build.cache or pass -cache to request reuse of unchanged
+generated output from an eligible managed Zig development build with a
+pure Go dependency graph. Debug builds, generation-only runs and graphs
+with unsupported external C inputs do not qualify. The receipt lives
+with the managed output and is excluded from package tarballs. It is
+not a global artifact cache. A build can miss or decline reuse, and
+-cache=false always requests a normal build. Progress reports a cache
+hit or a declined cache request. The output ownership checks remain
+in effect, and doctor -check always performs a fresh link probe.
+Leave reuse disabled for independent release builds and qualification.
 
 ## Rebuild while editing
 
@@ -138,7 +271,10 @@ these roots. Adjust dev.interval_ms from 100 to 60000 if needed.
 A build failure or malformed configuration is reported and the watcher
 keeps running so you can correct the error. Generated output, temporary
 build directories, .git and node_modules are excluded from scans.
-Build progress is printed to stderr. Use -quiet to reduce progress output.
+Presence of the stable build and output reservations is tracked
+separately. After safely resolving an interrupted reservation, a running
+watcher can retry without a source edit. It never clears a reservation
+on its own. Build progress is printed to stderr. Use -quiet to reduce progress output.
 Restart the Node process after a successful build to load the new addon.
 
 The watcher uses portable polling and file metadata for ordinary files
@@ -160,13 +296,17 @@ headers and other files, ignored outputs, dependency graph filtering, and
 configuration reload. The native onboarding integration test additionally
 moves the generated Go module to a subdirectory and exercises the nested
 working-directory configuration, online build, offline doctor link/load
-check, Go unit test and Node integration test.
+check, Go unit test and Node integration test. It additionally builds and
+watches a local Go replacement module and binds an unmodified exported
+function from that module.
 
 ```sh
 go test ./cmd/gonapi
+go test ./cmd/gonapi -run '^$' -fuzz=FuzzScaffoldName -fuzztime=5s
 GONAPI_E2E=1 go test ./cmd/gonapi -run TestOnboardingE2E
 ```
 
 Set GONAPI_E2E_COMPILER=zig to exercise the managed compiler. This test
 may download the pinned Zig distribution on its first online build.
 The native runtime and archive matrix remains a separate acceptance check.
+

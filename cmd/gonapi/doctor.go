@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mkusaka/gonapi/internal/build"
 	"github.com/mkusaka/gonapi/internal/toolchain"
 )
 
@@ -44,7 +45,16 @@ func (r *doctorReport) add(code, status, target, message, hint string) {
 }
 
 func doctor(ctx context.Context, spec commandOptions) error {
+	originalCompiler := spec.build.Compiler
+	spec.build = spec.build.ForTargets(spec.targets)
 	report := inspectEnvironment(ctx, spec)
+	if originalCompiler != spec.build.Compiler {
+		message := "Multi-target auto mode selects managed Zig for every target."
+		if len(spec.targets) == 1 {
+			message = "Incremental cache auto mode selects managed Zig for the target."
+		}
+		report.add("compiler-policy", "info", "", message, "")
+	}
 	if spec.check {
 		report.Mode = "link"
 	}
@@ -94,13 +104,23 @@ func newDoctorReport() doctorReport {
 }
 
 func doctorJSONRequested(args []string) bool {
-	for _, arg := range args {
+	requested := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
 		switch arg {
 		case "-json", "--json", "-json=true", "--json=true":
-			return true
+			requested = true
+		case "-json=false", "--json=false":
+			requested = false
+		}
+		if optionTakesValue(arg) {
+			i++
 		}
 	}
-	return false
+	return requested
 }
 
 func inspectEnvironment(ctx context.Context, spec commandOptions) doctorReport {
@@ -114,20 +134,31 @@ func inspectEnvironment(ctx context.Context, spec commandOptions) doctorReport {
 	goEnv := []string{"GOTOOLCHAIN=local", "GOPROXY=off", "GONOPROXY=none"}
 	var goInfo struct{ GOVERSION, GOMOD, GOWORK string }
 	goAvailable := false
-	if out, err := probeCommand(ctx, spec.root, goEnv, "go", "env", "-json", "GOVERSION", "GOMOD", "GOWORK"); err != nil ||
+	sourceExists := false
+	queryDir := spec.build.Source
+	if st, err := os.Stat(queryDir); err != nil || !st.IsDir() {
+		report.add("source", "error", "", "The selected source is not an existing directory.", "Set package.source or pass -source.")
+		queryDir = spec.root
+	} else {
+		sourceExists = true
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		report.add("go", "error", "", "The Go executable was not found.", "Install Go "+minimumGoVersion+" or newer and ensure go is on PATH.")
+	} else if out, err := probeCommand(ctx, queryDir, goEnv, "go", "env", "-json", "GOVERSION", "GOMOD", "GOWORK"); err != nil ||
 		json.Unmarshal(out, &goInfo) != nil || !version.IsValid(goInfo.GOVERSION) {
-		report.add("go", "error", "", "A compatible Go executable could not be queried.", "Install Go "+minimumGoVersion+" and ensure go is on PATH. Check whether the project requests a different toolchain.")
+		report.add("go", "error", "", "Go could not evaluate the selected directory with the local toolchain.", "Check the go.mod and go.work files and install a compatible Go version; run go env GOVERSION in the source for details.")
 	} else {
 		goAvailable = true
 		status, message := checkGoVersion(goInfo.GOVERSION, runtime.Version())
-		report.add("go", status, "", message, "Use the same Go release series as the CLI; matching patch versions are recommended.")
+		hint := ""
+		if status != "ok" {
+			hint = "Matching Go releases are recommended; update the CLI if the source selects a newer Go toolchain."
+		}
+		report.add("go", status, "", message, hint)
 	}
-	if st, err := os.Stat(spec.build.Source); err != nil || !st.IsDir() {
-		report.add("source", "error", "", "The selected source is not an existing directory.", "Set package.source or pass -source.")
-	} else if goAvailable {
-		gomod, err := probeCommand(ctx, spec.build.Source, goEnv, "go", "env", "GOMOD")
-		module, statErr := os.Stat(strings.TrimSpace(string(gomod)))
-		if err != nil || statErr != nil || !module.Mode().IsRegular() {
+	if goAvailable && sourceExists {
+		module, err := os.Stat(goInfo.GOMOD)
+		if err != nil || !module.Mode().IsRegular() {
 			status := "warning"
 			if spec.check {
 				status = "error"
@@ -136,7 +167,11 @@ func inspectEnvironment(ctx context.Context, spec commandOptions) doctorReport {
 		} else {
 			report.add("module", "ok", "", "Go module found.", "")
 		}
+		if goInfo.GOWORK != "" && goInfo.GOWORK != "off" {
+			report.add("workspace", "info", "", "A Go workspace is active.", "")
+		}
 	}
+	checkBuildPaths(spec, &report)
 
 	var node struct{ Node, NAPI string }
 	raw, err := probeCommand(ctx, spec.root, nil, "node", "-p", "JSON.stringify({node:process.versions.node,napi:process.versions.napi})")
@@ -146,7 +181,7 @@ func inspectEnvironment(ctx context.Context, spec commandOptions) doctorReport {
 		major, parseErr = strconv.Atoi(strings.SplitN(node.Node, ".", 2)[0])
 		napi, napiErr = strconv.Atoi(node.NAPI)
 	}
-	if err != nil || parseErr != nil || napiErr != nil || major < 22 || napi < 8 {
+	if err != nil || parseErr != nil || napiErr != nil || !safeVersionText(node.Node) || major < 22 || napi < 8 {
 		report.add("node", "error", "", "Node.js 22 or later with Node-API 8 is required for the verified development flow.", "Install a tested Node.js release (22, 24 or 26).")
 	} else {
 		status := "ok"
@@ -157,10 +192,17 @@ func inspectEnvironment(ctx context.Context, spec commandOptions) doctorReport {
 	}
 	if _, err := exec.LookPath("npm"); err != nil {
 		report.add("npm", "warning", "", "npm could not be located for package installation and scripts.", "Install npm alongside Node.js if you use npm packages.")
+	} else {
+		report.add("npm", "ok", "", "npm located.", "")
 	}
 
-	if goAvailable {
+	if goAvailable && sourceExists {
 		for _, target := range spec.targets {
+			switch target.ID {
+			case "linux-x64-gnu", "linux-arm64-gnu", "darwin-arm64", "win32-x64":
+			default:
+				report.add("target", "warning", target.ID, "This target is accepted but is outside the verified native host matrix.", "Qualify the addon on a matching Node host before distribution.")
+			}
 			checkCompiler(ctx, spec, target, &report)
 		}
 	}
@@ -174,8 +216,8 @@ func checkGoVersion(actual, cli string) (status, message string) {
 	if !version.IsValid(cli) {
 		return "warning", "Go " + actual + " is installed; cannot compare a development CLI toolchain."
 	}
-	if version.Lang(actual) != version.Lang(cli) {
-		return "error", "Go " + actual + " and the CLI toolchain " + cli + " use different release series."
+	if version.Compare(version.Lang(actual), version.Lang(cli)) > 0 {
+		return "error", "Go " + actual + " is newer than the CLI toolchain " + cli + "."
 	}
 	if actual != cli {
 		return "warning", "Go " + actual + " differs from the CLI toolchain " + cli + "."
@@ -215,13 +257,24 @@ func checkCompiler(ctx context.Context, spec commandOptions, target toolchain.Ta
 	o.Offline = true
 	env, err := o.Env(ctx, target)
 	if err != nil {
+		if errors.Is(err, toolchain.ErrZigNotInstalled) {
+			status := "warning"
+			if spec.build.Offline {
+				status = "error"
+			}
+			report.add("compiler", status, target.ID, "The managed Zig distribution is not cached.", "An online build can fetch it automatically. Run gonapi toolchain install before going offline.")
+			if _, err := exec.LookPath("tar"); err != nil {
+				report.add("tar", "error", target.ID, "tar is unavailable for extracting the managed Zig distribution.", "Install tar or point GONAPI_ZIG at an independently trusted Zig distribution.")
+			}
+			return
+		}
 		report.add("compiler", "error", target.ID, "The configured compiler could not be resolved from installed tools or the managed cache.", "Run gonapi toolchain install, select -compiler zig, or correct the configured compiler and CC.")
 		if _, err := exec.LookPath("tar"); err != nil {
 			report.add("tar", "warning", target.ID, "tar is unavailable for extracting a managed Zig download.", "Install an archive extractor named tar before prefetching Zig.")
 		}
 		return
 	}
-	raw, err := probeCommand(ctx, spec.root, env, "go", "env", "CC")
+	raw, err := probeCommand(ctx, spec.build.Source, env, "go", "env", "CC")
 	cc := strings.TrimSpace(string(raw))
 	executable := compilerExecutable(cc)
 	if err != nil || executable == "" {
@@ -241,10 +294,19 @@ func checkCompiler(ctx context.Context, spec commandOptions, target toolchain.Ta
 			return
 		}
 		status := "ok"
-		if v != toolchain.ZigVersion {
+		hint := ""
+		if os.Getenv("GONAPI_ZIG") != "" {
 			status = "warning"
+			hint = "An external Zig override bypasses the managed archive checksum. Verify its origin and compatibility."
+		} else if v != toolchain.ZigVersion {
+			status = "error"
+			hint = "Inspect the existing managed Zig cache and reinstall the expected distribution."
 		}
-		report.add("compiler", status, target.ID, "Using Zig "+v+" (expected managed version "+toolchain.ZigVersion+").", "")
+		message := "Zig answered its version probe (expected managed version " + toolchain.ZigVersion + ")."
+		if safeVersionText(v) {
+			message = "Using Zig " + v + " (expected managed version " + toolchain.ZigVersion + ")."
+		}
+		report.add("compiler", status, target.ID, message, hint)
 	} else {
 		if _, err := probeCommand(ctx, spec.root, nil, path, "--version"); err != nil {
 			report.add("compiler", "warning", target.ID, "The selected system compiler exists but its version probe was unsuccessful.", "Use doctor -check to confirm that it can link the target.")
@@ -264,6 +326,10 @@ func probeBuild(ctx context.Context, spec commandOptions, report *doctorReport) 
 	for _, t := range spec.targets {
 		o := spec.build
 		o.Out = filepath.Join(tmp, t.ID)
+		o.Cache = false
+		if !spec.quiet && !spec.json {
+			o.Progress = printProgress
+		}
 		if err := o.Run(ctx, []toolchain.Target{t}, false, false); err != nil {
 			if !spec.json && !spec.quiet {
 				fmt.Fprintln(os.Stderr, err)
@@ -282,4 +348,36 @@ func probeBuild(ctx context.Context, spec commandOptions, report *doctorReport) 
 			report.add("load", "ok", t.ID, "Node.js loaded the addon on the current host.", "")
 		}
 	}
+}
+
+func checkBuildPaths(spec commandOptions, report *doctorReport) {
+	if err := build.CheckOutput(spec.build.Out); err != nil {
+		report.add("output", "error", "", "The configured output is reserved, edited, or cannot be accessed.", "Wait for active commands. Inspect interrupted reservations before recovery, or choose a fresh -out directory.")
+	} else {
+		report.add("output", "ok", "", "No conflicting output was detected.", "")
+	}
+	for _, t := range spec.targets {
+		if _, err := os.Lstat(sourceReservation(spec, t)); !os.IsNotExist(err) {
+			report.add("reservation", "error", t.ID, "The source build reservation exists or cannot be accessed.", "Wait for the active build or inspect the .gonapi-build directory. See the release recovery guidance before removing any files.")
+		}
+	}
+	if spec.build.LicenseFile != "" {
+		if st, err := os.Stat(spec.build.LicenseFile); err != nil || !st.Mode().IsRegular() {
+			report.add("license", "error", "", "The selected application license is not an accessible regular file.", "Correct package.license_file or -license-file.")
+		} else {
+			report.add("license", "ok", "", "Application license file found.", "")
+		}
+	}
+}
+
+func safeVersionText(v string) bool {
+	if len(v) == 0 || len(v) > 80 || v[0] < '0' || v[0] > '9' {
+		return false
+	}
+	for _, r := range v {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '.' || r == '+' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }

@@ -152,7 +152,7 @@ func writeExclusive(path string, data []byte) error {
 func scaffoldFiles(name string) (map[string]string, error) {
 	manifest, err := json.MarshalIndent(map[string]any{
 		"name": name, "version": "0.1.0", "private": true,
-		"engines": map[string]string{"node": ">=22"},
+		"engines": map[string]string{"node": pack.MinimumNodeVersion},
 		"scripts": map[string]string{
 			"build": "gonapi build", "dev": "gonapi dev", "test": "gonapi test",
 			"generate": "gonapi gen", "typecheck": "tsc --noEmit",
@@ -218,12 +218,18 @@ Write Go functions in addon.go and call them from Node.js.
 - Install the gonapi CLI, Go and Node.js.
 - Run gonapi doctor to check the development environment.
 - Run npm run build to generate the native addon and TypeScript declarations.
+  If no system compiler is available, an online build can fetch managed Zig.
+  Use gonapi doctor -check to verify linking and loading.
 - Run npm test to test Go and JavaScript.
 - Use npm install and npm run typecheck to check the TypeScript consumer.
 - Run npm run dev to rebuild on source changes. Restart Node to load a new binary.
 - Run npm run pack:native to prepare the multi-platform npm package directories.
 
 The root package is private. Inspect the generated packages before distribution.
+
+Read the [developer workflow](https://github.com/mkusaka/gonapi/blob/main/docs/ux.md)
+for monorepos and troubleshooting, and the [compiler contract](https://github.com/mkusaka/gonapi/blob/main/docs/compiler.md)
+for Go-to-TypeScript type mapping.
 `,
 	}, nil
 }

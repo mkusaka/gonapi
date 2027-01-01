@@ -1,20 +1,56 @@
+// References count JS-owned wraps, undelivered results and retained Go
+// calls. Pointer identity shares one non-blocking lock between aliases.
 type instance[T any] struct {
 	mu    sync.Mutex
 	value *T
+	refs  int
 }
 
-// A receiver can outlive the JS call during async work. Resolve its handle
-// synchronously and pass a typed Go reference to the worker.
+var instanceMu sync.Mutex
+var instanceRegistry=make(map[any]any)
+
+func newInstance[T any](value *T) C.uintptr_t {
+	if value==nil{return 0}
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+	obj,_:=instanceRegistry[value].(*instance[T])
+	if obj==nil {obj=&instance[T]{value:value};instanceRegistry[value]=obj}
+	obj.refs++
+	return C.uintptr_t(cgo.NewHandle(obj))
+}
+
+func (obj *instance[T]) releaseLocked() {
+	obj.refs--
+	if obj.refs==0{delete(instanceRegistry,obj.value)}
+}
+func (obj *instance[T]) release() {
+	if obj==nil{return}
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+	obj.releaseLocked()
+}
+
+// Resolve and retain a handle before crossing to a Go worker. Reentrant
+// getters can dispose an earlier argument, so a stale ID must fail safely.
 func receiver[T any](id C.uintptr_t) (obj *instance[T]) {
+	if id==0{return nil}
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
 	defer func() {
-		if recover() != nil {
-			obj = nil
-		}
+		if recover()!=nil{obj=nil}
 	}()
-	obj, _ = cgo.Handle(id).Value().(*instance[T])
+	obj,_=cgo.Handle(id).Value().(*instance[T])
+	if obj!=nil{obj.refs++}
 	return obj
 }
 
 //export goRelease
-func goRelease(id C.uintptr_t) { cgo.Handle(id).Delete() }
-
+func goRelease(id C.uintptr_t) {
+	if id==0{return}
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+	h:=cgo.Handle(id)
+	obj:=h.Value().(interface{releaseLocked()})
+	h.Delete()
+	obj.releaseLocked()
+}

@@ -15,3 +15,16 @@ type Float32Array []float32
 type Float64Array []float64
 type BigInt64Array []int64
 type BigUint64Array []uint64
+
+// Error reports an application error with a stable JavaScript Error.code.
+// Use a short upper-case ASCII code, for example ERR_NOT_FOUND. Reserved
+// gonapi codes and invalid codes fall back to ERR_GONAPI. Keep Message
+// safe for JavaScript callers. Cause remains in Go and supports errors.Is/As.
+type Error struct {
+	Code, Message string
+	Cause         error
+}
+
+func (e Error) Error() string      { return e.Message }
+func (e Error) GonapiCode() string { return e.Code }
+func (e Error) Unwrap() error      { return e.Cause }

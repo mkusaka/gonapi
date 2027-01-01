@@ -23,3 +23,19 @@ func TestOfflineEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiTargetAutoUsesManagedCompiler(t *testing.T) {
+	targets := []toolchain.Target{{OS: "linux"}, {OS: "windows"}}
+	for _, tc := range []struct {
+		compiler string
+		count    int
+		want     string
+	}{
+		{"auto", 2, "zig"}, {"", 2, "zig"}, {"auto", 1, "auto"}, {"system", 2, "system"},
+	} {
+		got := (Options{Compiler: tc.compiler}).ForTargets(targets[:tc.count])
+		if got.Compiler != tc.want {
+			t.Fatal(tc, got.Compiler)
+		}
+	}
+}

@@ -10,15 +10,25 @@ import (
 )
 
 type analyzer struct {
-	out     *Package
-	pkg     *types.Package
-	classes map[string]bool // true after validating the constructor
-	seen    map[string]bool
-	active  map[string]bool
+	out          *Package
+	pkg          *types.Package
+	classes      map[string]bool // true after validating the constructor
+	seen         map[string]bool
+	active       map[string]bool
+	namedActive  map[types.Type]bool
+	foreignNames map[*types.TypeName]string
+	usedNames    map[string]bool
+	imports      map[string]string
 }
 
 func analyze(fs *token.FileSet, files []*ast.File, pkg *types.Package, include []string) (*Package, error) {
-	a := analyzer{out: &Package{Name: pkg.Name(), Path: pkg.Path()}, pkg: pkg, classes: map[string]bool{}, seen: map[string]bool{}, active: map[string]bool{}}
+	a := analyzer{out: &Package{Name: pkg.Name(), Path: pkg.Path()}, pkg: pkg, classes: map[string]bool{}, seen: map[string]bool{}, active: map[string]bool{}, namedActive: map[types.Type]bool{}, foreignNames: map[*types.TypeName]string{}, usedNames: map[string]bool{}, imports: map[string]string{}}
+	// Keep the names of local types stable regardless of signature order.
+	for _, name := range pkg.Scope().Names() {
+		if _, ok := pkg.Scope().Lookup(name).(*types.TypeName); ok {
+			a.usedNames[name] = true
+		}
+	}
 	at := func(n ast.Node, err error) error {
 		p := fs.PositionFor(n.Pos(), false)
 		return fmt.Errorf("%s:%d:%d: %w", filepath.Base(p.Filename), p.Line, p.Column, err)
@@ -142,7 +152,7 @@ func (a *analyzer) function(fn *ast.FuncDecl, d directive) (Func, error) {
 	// as a promise. __esModule and globalThis affect interop and qualification.
 	if fn.Recv == nil && !f.Constructor {
 		switch f.JSName {
-		case "then", "__esModule", "globalThis":
+		case "then", "__esModule", "globalThis", "$gonapi":
 			return f, fmt.Errorf("reserved module export %q; choose name=identifier", f.JSName)
 		}
 	}
@@ -160,6 +170,12 @@ func (a *analyzer) function(fn *ast.FuncDecl, d directive) (Func, error) {
 			return f, fmt.Errorf("receiver %s requires napi:class", id.Name)
 		}
 		f.Receiver = id.Name
+		// A callable then would make a class result a thenable. Native
+		// Promise resolution would invoke the method with its resolver
+		// callbacks instead of delivering the class object.
+		if f.JSName == "dispose" || f.JSName == "__gonapiBrand" || f.JSName == "then" {
+			return f, fmt.Errorf("method name %q is reserved by class bindings", f.JSName)
+		}
 		obj, _, _ = types.LookupFieldOrMethod(a.pkg.Scope().Lookup(id.Name).Type(), true, a.pkg, name)
 	} else {
 		obj = a.pkg.Scope().Lookup(name)
@@ -188,6 +204,12 @@ func (a *analyzer) function(fn *ast.FuncDecl, d directive) (Func, error) {
 		if err != nil {
 			return f, fmt.Errorf("parameter %d: %w", i+1, err)
 		}
+		if typ.Kind != "class" && containsClass(typ) {
+			return f, fmt.Errorf("parameter %d: class handles must be direct parameters", i+1)
+		}
+		if containsCallback(typ) && (typ.Kind != "callback" || f.Async) {
+			return f, fmt.Errorf("parameter %d: callback must be a direct synchronous parameter", i+1)
+		}
 		js := p.Name()
 		if !validName(js) || js == "_" || used[js] {
 			js = "arg" + strconv.Itoa(i)
@@ -203,9 +225,6 @@ func (a *analyzer) function(fn *ast.FuncDecl, d directive) (Func, error) {
 	if n > 0 && types.Identical(res.At(n-1).Type(), types.Universe.Lookup("error").Type()) {
 		f.Throws = true
 		n--
-	}
-	if n > 1 {
-		return f, fmt.Errorf("expected at most one result followed by optional error")
 	}
 	if f.Constructor {
 		if n != 1 || f.Async {
@@ -230,7 +249,28 @@ func (a *analyzer) function(fn *ast.FuncDecl, d directive) (Func, error) {
 		if err != nil {
 			return f, fmt.Errorf("result: %w", err)
 		}
+		if typ.Kind != "class" && containsClass(typ) {
+			return f, fmt.Errorf("class handles must be a direct result")
+		}
+		if containsCallback(typ) {
+			return f, fmt.Errorf("callback results are unsupported")
+		}
 		f.Result = typ
+	} else if n > 1 {
+		f.Result = Type{Kind: "tuple"}
+		for i := range n {
+			typ, err := a.convert(res.At(i).Type())
+			if err != nil {
+				return f, fmt.Errorf("result %d: %w", i+1, err)
+			}
+			if containsClass(typ) {
+				return f, fmt.Errorf("result %d: class handles cannot be tuple elements", i+1)
+			}
+			if containsCallback(typ) {
+				return f, fmt.Errorf("result %d: callback results are unsupported", i+1)
+			}
+			f.Result.Tuple = append(f.Result.Tuple, typ)
+		}
 	}
 	return f, nil
 }

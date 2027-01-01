@@ -8,3 +8,4 @@ fuzz() {
 fuzz compiler FuzzDirective
 fuzz compiler FuzzName
 fuzz codegen FuzzLiteral
+go test ./examples/io -run '^$' -fuzz '^FuzzReaderChunks$' -fuzztime "${FUZZ_SECONDS:-5}s" -parallel 2

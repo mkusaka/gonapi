@@ -1,4 +1,9 @@
-void drop_frame(frame *f) { dispose(f); free(f); }
+void drop_frame(frame *f) {
+#ifdef GONAPI_CLASSES
+  release_frame_handle(f);
+#endif
+  dispose(f); free(f);
+}
 typedef bool (*encode)(napi_env, const slot*, napi_value*);
 typedef struct {
   frame call;
@@ -33,6 +38,9 @@ static void release_refs(owner *o) {
   if (o->factory) napi_delete_reference(o->env,o->factory);
   if (o->executor) napi_delete_reference(o->env,o->executor);
   if (o->promise) napi_delete_reference(o->env,o->promise);
+#ifdef GONAPI_CLASSES
+  release_classes(o);
+#endif
 }
 
 static bool function_ref(napi_env e,napi_value v,napi_ref *out) {
@@ -149,6 +157,29 @@ static void unwatch(napi_env e,job *j) {
 
 }
 
+static napi_value take_exception(napi_env e) {
+  bool pending=false;
+  napi_value value=NULL;
+  if(napi_is_exception_pending(e,&pending)==napi_ok && pending)
+    napi_get_and_clear_last_exception(e,&value);
+  return value;
+}
+
+// Once the Promise exists, argument conversion, admission and setup
+// failures reject it. First capture an existing JS getter exception so
+// listener cleanup cannot replace the caller's original error.
+static void reject_setup(napi_env e,job *j,const char *message,const char *code,bool argument) {
+  napi_value error=take_exception(e);
+  if(!error) {
+    error_value(e,message,NAPI_AUTO_LENGTH,code,argument,&error);
+    if(!error) error=take_exception(e);
+  }
+  unwatch(e,j);
+  napi_value cleanup=take_exception(e);
+  if(!error) error=cleanup;
+  if(error) settle(e,j->refs->reject,error);
+}
+
 int wake_owner(void *p) {
   return napi_call_threadsafe_function(((owner*)p)->events,NULL,napi_tsfn_nonblocking);
 }
@@ -161,14 +192,15 @@ static void gonapi_shutdown(void *p) {
 }
 static void free_owner(napi_env e, void *p, void *hint) { free(p); }
 static bool job_error(napi_env e, const frame *f, napi_value *value) {
-  napi_value text, code = NULL;
   const char *message = f->error ? f->error : "invalid result";
+  size_t length=f->error ? f->error_len : NAPI_AUTO_LENGTH;
+  const char *code=f->error_code ? f->error_code : "ERR_GONAPI_RESULT";
   if (f->aborted) {
     message = "The operation was aborted";
-    CHECK(napi_create_string_utf8(e,"ABORT_ERR",NAPI_AUTO_LENGTH,&code));
+    length=NAPI_AUTO_LENGTH;
+    code="ABORT_ERR";
   }
-  CHECK(napi_create_string_utf8(e,message,NAPI_AUTO_LENGTH,&text));
-  CHECK(napi_create_error(e,code,text,value));
+  REQUIRE(error_value(e,message,length,code,false,value));
   if (f->aborted) {
     napi_value name;
     CHECK(napi_create_string_utf8(e,"AbortError",NAPI_AUTO_LENGTH,&name));
@@ -193,9 +225,11 @@ static void deliver(napi_env e,napi_value ignored,void *context,void *data) {
     napi_value value = NULL;
     bool pending=false;
     napi_is_exception_pending(e,&pending);
+    ++o->delivered;
     if (!pending && !f->aborted && !f->error && j->result(e,&f->out,&value))
       settle(e,j->refs->resolve,value);
     else {
+      ++o->failed;
       value = NULL;
       napi_is_exception_pending(e,&pending);
       if (pending) napi_get_and_clear_last_exception(e,&value);
@@ -218,6 +252,7 @@ static owner *new_owner(napi_env e) {
   napi_value name;
   if (!o) return NULL;
   o->env=e;
+  o->max_pending=o->max_concurrency=4096;
   if (!init_promise(e,o) ||
       napi_create_string_utf8(e,"gonapi",6,&name)!=napi_ok ||
       napi_create_threadsafe_function(e,NULL,NULL,name,0,1,o,free_owner,o,deliver,&o->events)!=napi_ok) {
@@ -229,4 +264,88 @@ static owner *new_owner(napi_env e) {
     gonapi_shutdown(o); return NULL;
   }
   return o;
+}
+
+#define GONAPI_POLICY_LIMIT 65536
+static bool runtime_limit(napi_env e,napi_value options,const char *name,size_t *value,bool *provided,double lo,double hi) {
+  napi_value v;
+  napi_valuetype type;
+  slot s;
+  CHECK(napi_get_named_property(e,options,name,&v));
+  CHECK(napi_typeof(e,v,&type));
+  *provided=type!=napi_undefined;
+  if(!*provided)return true;
+  REQUIRE(integer(e,v,lo,hi,&s));
+  *value=(size_t)s.number;
+  return true;
+}
+static napi_value runtime_configure(napi_env e,napi_callback_info info) {
+  size_t count=1;
+  napi_value options,undefined;
+  void *data=NULL;
+  if(napi_get_cb_info(e,info,&count,&options,NULL,&data)!=napi_ok||count!=1||!data)
+    return failure(e,"configure requires an options object",true);
+  owner *o=data;
+  if(o->pending)return failure_code(e,"configure requires an idle dispatcher","ERR_GONAPI_BUSY",false);
+  size_t pending=o->max_pending,concurrency=o->max_concurrency,bytes=o->max_input_bytes;
+  bool p,c,b;
+  if(!record(e,options)||!runtime_limit(e,options,"maxPending",&pending,&p,1,GONAPI_POLICY_LIMIT)||
+      !runtime_limit(e,options,"maxConcurrency",&concurrency,&c,1,GONAPI_POLICY_LIMIT)||
+      !runtime_limit(e,options,"maxInputBytes",&bytes,&b,0,INT32_MAX))
+    return failure(e,"invalid runtime limits (maxPending/maxConcurrency 1..65536, maxInputBytes 0..2147483647)",true);
+  if(!c&&concurrency>pending)concurrency=pending;
+  if(concurrency>pending)return failure(e,"maxConcurrency cannot exceed maxPending",true);
+  // Reading properties can invoke user JS and reenter the addon.
+  if(o->pending||!goConfigure(o->state,(uint32_t)pending,(uint32_t)concurrency))
+    return failure_code(e,"configure requires an idle dispatcher","ERR_GONAPI_BUSY",false);
+  o->max_pending=pending;o->max_concurrency=concurrency;o->max_input_bytes=bytes;
+  if(napi_get_undefined(e,&undefined)!=napi_ok)return NULL;
+  return undefined;
+}
+static bool number_prop(napi_env e,napi_value obj,const char *key,uint32_t n) {
+  napi_value value;
+  CHECK(napi_create_uint32(e,n,&value));
+  napi_property_descriptor property={.utf8name=key,.value=value,.attributes=napi_default_jsproperty};
+  CHECK(napi_define_properties(e,obj,1,&property));
+  return true;
+}
+static bool bigint_prop(napi_env e,napi_value obj,const char *key,uint64_t n) {
+  napi_value value;
+  CHECK(napi_create_bigint_uint64(e,n,&value));
+  napi_property_descriptor property={.utf8name=key,.value=value,.attributes=napi_default_jsproperty};
+  CHECK(napi_define_properties(e,obj,1,&property));
+  return true;
+}
+static napi_value runtime_stats(napi_env e,napi_callback_info info) {
+  void *data=NULL;
+  napi_value result;
+  if(napi_get_cb_info(e,info,NULL,NULL,NULL,&data)!=napi_ok||!data)
+    return failure(e,"invalid stats callback",true);
+  owner *o=data;
+  uint32_t running=0,waiting=0;
+  goStats(o->state,&running,&waiting);
+  if(napi_create_object(e,&result)!=napi_ok||
+      !number_prop(e,result,"pending",(uint32_t)o->pending)||
+      !number_prop(e,result,"running",running)||
+      !number_prop(e,result,"waiting",waiting)||
+      !number_prop(e,result,"maxPending",(uint32_t)o->max_pending)||
+      !number_prop(e,result,"maxConcurrency",(uint32_t)o->max_concurrency)||
+      !number_prop(e,result,"maxInputBytes",(uint32_t)o->max_input_bytes)||
+      !bigint_prop(e,result,"admitted",o->admitted)||
+      !bigint_prop(e,result,"setupRejected",o->rejected)||
+      !bigint_prop(e,result,"delivered",o->delivered)||
+      !bigint_prop(e,result,"failed",o->failed))
+    return failure(e,"cannot create runtime stats",false);
+  return result;
+}
+static bool register_runtime(napi_env e,owner *o,napi_value exports) {
+  napi_value control;
+  CHECK(napi_create_object(e,&control));
+  napi_property_descriptor methods[]={
+    {.utf8name="configure",.method=runtime_configure,.data=o,.attributes=napi_default_method},
+    {.utf8name="stats",.method=runtime_stats,.data=o,.attributes=napi_default_method},
+  };
+  CHECK(napi_define_properties(e,control,2,methods));
+  CHECK(napi_set_named_property(e,exports,"$gonapi",control));
+  return true;
 }

@@ -14,7 +14,7 @@ import time
 
 DAY = 86_400
 INPUTS = ("go.mod", "go.sum", "cmd", "internal", "examples/basic", "napi",
-          "verification/stress.cjs", "verification/candidate.cjs")
+          "verification/stress.cjs", "verification/candidate.cjs", "verification/qualify.py")
 
 
 class Rejected(Exception):
@@ -107,7 +107,7 @@ def capture(log, env, result):
                         if not chunk:
                             streams.remove(stream)
                         elif stream is child.stderr:
-                            for reason in ("round timeout", "Worker startup timed out",
+                            for reason in ("warmup timeout: sync", "warmup timeout: async", "warmup timeout: lifecycle", "warmup timeout: workers", "warmup timeout", "round timeout: sync", "round timeout: async", "round timeout: lifecycle", "round timeout: workers", "round timeout", "Worker startup timed out",
                                            "Work settled before termination", "RSS growth exceeded configured budget"):
                                 if reason.encode() in chunk:
                                     raise Rejected(reason)
@@ -121,6 +121,7 @@ def capture(log, env, result):
                 if child.poll() is None:
                     child.kill()
                     child.wait()
+                result["exitCode"] = child.returncode
                 result["supervisedMs"] = int((time.monotonic() - start) * 1000)
                 result["logSha256"] = total.hexdigest()
     check(result["exitCode"] == 0, "stress process failed")
@@ -162,6 +163,7 @@ def run(args):
         result["failure"] = str(error)
         raise
     finally:
+        result.setdefault("finishedMs", time.time_ns() // 1000000)
         save(folder / "result.json", result)
     print(json.dumps(result, sort_keys=True))
 

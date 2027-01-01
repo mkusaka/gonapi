@@ -20,6 +20,17 @@ test('large record vectors retain ordering and independent fields', () => {
   }
 })
 
+test('record vector strings cross inline and overflow arena boundaries losslessly', () => {
+  const lengths = [0,1,7,8,31,32,63,64,1023,1024,2047,4095,4096]
+  const endings = ['x', '\0', '雪', '😀', '\ufffd', '\ud800', '\udfff']
+  const users = Array.from({ length: 257 }, (_, i) => ({
+    id: i, age: -i, score: i / 8, active: i % 2 === 0,
+    name: 'a'.repeat(lengths[i % lengths.length]) + endings[i % endings.length]
+  }))
+  assert.equal(addon.readMany(users), users.reduce((sum, user) =>
+    sum + user.score + Number(user.active) + Buffer.byteLength(user.name), 0))
+})
+
 test('multi-megabyte transforms preserve ownership', () => {
   for (const size of [0,1,1023,1024,4095,4096,65536,1048576]) {
     const data = Buffer.alloc(size, 90)

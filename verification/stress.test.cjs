@@ -21,7 +21,10 @@ function fixture() {
     module.exports = {
       add: (a, b) => a + b,
       doubleAsync: async n => 2 * n,
-      Counter: class { increment() { return 1 } },
+      Counter: class { count = 0; increment() { return ++this.count }; dispose() {} },
+      counterAlias: value => value,
+      makeMany: count => Array.from({length:count},(_,i)=>i),
+      readMany: items => items.reduce((sum,i)=>sum+i+46.5,0),
       copyBytes: data => Buffer.from(data),
       wait: (_, { signal }) => new Promise((_, reject) => {
         signal.addEventListener('abort', () => reject(Error('aborted')), { once: true })
@@ -40,6 +43,8 @@ function fixture() {
     if (scenario !== 'timeout') setImmediate(() => send(message))
   }
   module.exports = {
+    Counter: class { delay() { return module.exports.wait() }; dispose() {} },
+    counterAlias: value => value,
     wait() {
       if (scenario === 'resolve') return Promise.resolve(1)
       if (scenario === 'reject') return Promise.reject(Error('fixture rejection'))

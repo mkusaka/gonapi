@@ -85,3 +85,31 @@ func TestInterruptedOutputPreserved(t *testing.T) {
 		t.Fatal("recovery data lost", err)
 	}
 }
+
+func TestCheckOutputDoesNotCreateDirectories(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "absent")
+	dir := filepath.Join(parent, "out")
+	if err := CheckOutput(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(parent); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("check created a directory")
+	}
+	if err := Snapshot(dir, func(stage string) error {
+		if err := CheckOutput(dir); err == nil {
+			t.Error("check did not report reservation")
+		}
+		return os.WriteFile(filepath.Join(stage, "file"), []byte("test"), 0600)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckOutput(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckOutput(dir); err == nil {
+		t.Fatal("edited output accepted")
+	}
+}

@@ -9,6 +9,9 @@ const { tmpdir } = require('node:os')
 const { digest } = require('./archives.cjs')
 const root = resolve(process.argv[2])
 const manifest = JSON.parse(readFileSync(join(root, 'cli-archives.json'), 'utf8'))
+assert.match(manifest.revision, /^[a-f0-9]{40}$/)
+if (process.env.GITHUB_SHA) assert.equal(manifest.revision, process.env.GITHUB_SHA)
+if (process.env.CANDIDATE_VERSION) assert.equal(manifest.version, 'v' + process.env.CANDIDATE_VERSION)
 const cpu = process.arch === 'x64' ? 'amd64' : process.arch
 const os = process.platform === 'win32' ? 'windows' : process.platform
 const entry = manifest.archives.find(record => record.os === os && record.arch === cpu)

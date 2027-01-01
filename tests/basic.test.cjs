@@ -42,8 +42,8 @@ test('async capacity is bounded and available again after delivery', async () =>
   // No yield between calls. Workers may finish immediately, but delivery
   // cannot decrement the pending count until the next event-loop turn.
   const pending = Array.from({ length: 4096 }, (_, i) => addon.doubleAsync(i))
-  assert.throws(() => addon.doubleAsync(0), {
-    code: 'ERR_GONAPI',
+  await assert.rejects(addon.doubleAsync(0), {
+    code: 'ERR_GONAPI_CAPACITY',
     message: 'too many pending calls'
   })
   const results = await Promise.all(pending)
@@ -76,7 +76,7 @@ test('offline npm installation from a packed archive',()=>{
     fs.cpSync(path.resolve('dist'),path.join(tmp,'pkg'),{recursive:true})
     const [pkg]=JSON.parse(npm('pack','./pkg','--json','--ignore-scripts','--offline'))
     const names=pkg.files.map(f=>f.path).sort()
-    assert.deepEqual(names,['THIRD-PARTY-NOTICES.txt','addon.node','index.d.ts','index.js','index.mjs','package.json'])
+    assert.deepEqual(names,['THIRD-PARTY-NOTICES.txt','addon.node','index.d.ts','index.js','index.mjs','package.json','stream.cjs','stream.d.cts','stream.d.mts','stream.mjs'])
     npm('install','./'+pkg.filename,'--offline','--ignore-scripts','--no-audit','--no-fund')
     run(process.execPath,['-e',"if(require('basic').add(20,22)!==42)process.exit(1)"])
   } finally {fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3})}
