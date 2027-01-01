@@ -3,6 +3,7 @@ package basic
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"sync/atomic"
 	"time"
@@ -77,3 +78,59 @@ func (c *Counter) Increment() int32 { return c.value.Add(1) }
 //
 //napi:export
 func CopyView(data napi.BufferView) []byte { return data }
+
+// ReadMany represents a bulk record crossing, with the same arithmetic as Read.
+//
+//napi:export
+func ReadMany(users []User) float64 {
+	var total float64
+	for _, user := range users {
+		total += Read(user)
+	}
+	return total
+}
+
+//napi:export
+func MakeMany(count int32) []User {
+	if count < 0 || count > 10000 {
+		return nil
+	}
+	users := make([]User, count)
+	for i := range users {
+		users[i] = MakeUser(int32(i))
+	}
+	return users
+}
+
+// XorBytes transforms an owned input in place; the binding must preserve the
+// JavaScript caller's original data.
+//
+//napi:export
+func XorBytes(input []byte) []byte {
+	xor(input)
+	return input
+}
+
+// The constant mask stays private to the application. Go's standard
+// library uses a word/vector implementation on supported architectures.
+var xorMask = func() [4096]byte {
+	var mask [4096]byte
+	for i := range mask {
+		mask[i] = 0x5a
+	}
+	return mask
+}()
+
+func xor(input []byte) {
+	for len(input) > 0 {
+		n := min(len(input), len(xorMask))
+		subtle.XORBytes(input[:n], input[:n], xorMask[:n])
+		input = input[n:]
+	}
+}
+
+// XorInPlace explicitly modifies the last direct synchronous view.
+// The caller must keep the backing memory alive and avoid concurrent mutation.
+//
+//napi:export
+func XorInPlace(input napi.BufferView) { xor(input) }

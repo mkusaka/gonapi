@@ -170,3 +170,53 @@ ratio alone cannot establish an improvement between revisions.
 The two byte cases each take one input and return a Buffer. The paths for
 an owned slice followed by a scalar and for typed-array results require
 the [separate transfer benchmark](transfers.md).
+
+## Comparing against napi-rs
+
+The [Rust fixture](napi-rs/README.md) supplies the same public operations
+using the napi-rs 3 macro and Node-API 8. Its locked dependencies and
+equivalence preflight make the comparison repeatable. The runner also
+supports bulk records and owned byte transformations. Separate scripts
+measure Promise scheduling, initial load and resident memory.
+
+An initial local three-way run against the pre-hardening Go implementation
+used Node 24.24.0, Go 1.27.5, Rust 1.101.0, napi-go v0.1.0 and napi-rs
+3.18.0. The shared development host was also running builds. These single
+process medians identify investigation targets and must be repeated.
+
+| Operation | gonapi ns | napi-go ns | napi-rs ns |
+| --- | ---: | ---: | ---: |
+| No-op | 125 | 181 | 76 |
+| Two numbers | 247 | 410 | 171 |
+| String 16 B | 274 | 382 | 242 |
+| String 1 KiB | 1,291 | 5,610 | 2,390 |
+| String 64 KiB | 97,078 | 143,826 | 75,446 |
+| Owned input 64 KiB | 148,924 | 105,292 | 101,714 |
+| Borrowed input 64 KiB | 14,944 | 56,184 | 17,470 |
+| Five-field input | 2,024 | 7,911 | 1,899 |
+| Five-field result | 2,614 | 8,533 | 1,665 |
+
+The Rust fixture had lower medians for seven of these cases. The Go fixture
+had lower medians for the 1 KiB identity string and borrowed Buffer.
+A ranking on this shared host cannot establish general superiority.
+
+## Overflow arena experiment
+
+The original frame allocator uses an inline 1 KiB arena and allocates an
+individual native block on each overflow. A prototype groups small overflow
+requests into 4 KiB blocks and advances the Go-side cursor directly using
+the verified alignment helper. Five interleaved process runs compared
+otherwise identical generated add-ons. Larger record-vector output fell
+from 1,029,618 ns to 813,721 ns (about 21 percent); vector input fell from
+846,543 ns to 791,131 ns. The 64 KiB owned Buffer case was slower in this
+sample (34,096 vs 41,076 ns); the large Buffer transform varied in both
+directions. These are shared-host measurements. The C property test
+checks aligned, disjoint, retained allocations and arithmetic rejection
+while the Go proof remains limited to size and cursor contracts.
+
+A separate application-only Go benchmark compared a scalar loop, eight-byte
+word processing and the standard library XOR routine in 4 KiB chunks.
+For 1 MiB the median application times from three runs were 1.577 ms,
+0.462 ms and 0.188 ms. Both Go benchmark variants now share the optimized
+standard-library operation. This gain concerns the application's algorithm,
+in addition to the separately measured binding costs.

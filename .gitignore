@@ -48,3 +48,4 @@ node_modules/
 /npm-cross/
 /npm-check-win/
 /inspect/
+/benchmarks/napi-rs/target/

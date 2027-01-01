@@ -6,29 +6,32 @@ const rows = readFileSync(0, 'utf8').trim().split(/\r?\n/).map(line => JSON.pars
 const cases = new Map()
 const median = values => values.toSorted((a,b) => a-b)[Math.floor(values.length / 2)]
 let host
+let labels
 let runs = 0
 let seen = new Set()
 for (const row of rows) {
   if (row.node) {
     if (host) assert.deepEqual(row, host)
     host = row
+    labels = row.implementations ?? ['gonapi', 'napi-go']
+    assert(labels.length > 0 && new Set(labels).size === labels.length)
     runs++
     seen = new Set()
     continue
   }
   assert(host && row.name && !seen.has(row.name))
   seen.add(row.name)
-  assert.equal(row.medianNs.length, 2)
+  assert.equal(row.medianNs.length, labels.length)
   assert(row.medianNs.every(n => Number.isFinite(n) && n > 0))
   if (!cases.has(row.name)) cases.set(row.name, [])
   cases.get(row.name).push(row.medianNs)
 }
 assert(cases.size && runs % 2 === 1, 'use an odd number of complete runs')
-console.log('Case | gonapi ns | napi-go ns | napi-go / gonapi')
-console.log('--- | ---: | ---: | ---:')
+const heading = ['Case', ...labels.map(label => label + ' ns'), ...labels.slice(1).map(label => label + ' / ' + labels[0])]
+console.log(heading.join(' | '))
+console.log(['---', ...heading.slice(1).map(() => '---:')].join(' | '))
 for (const [name, samples] of cases) {
   assert.equal(samples.length, runs)
-  const a = median(samples.map(pair => pair[0]))
-  const b = median(samples.map(pair => pair[1]))
-  console.log([name, a, b, (b/a).toFixed(2)].join(' | '))
+  const times = labels.map((_, index) => median(samples.map(pair => pair[index])))
+  console.log([name, ...times, ...times.slice(1).map(time => (time / times[0]).toFixed(2))].join(' | '))
 }

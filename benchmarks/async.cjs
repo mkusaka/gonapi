@@ -1,9 +1,14 @@
 'use strict'
 
-// Optional standalone measurement. No baseline package or network access.
+// Run each implementation in a separate process, so runtime thread pools and GC do not interfere.
 const assert = require('node:assert/strict')
 const { hrtime } = require('node:process')
-const addon = require('../dist')
+const path = require('node:path')
+const impl = process.argv[2] || ''
+const i = impl.indexOf('=')
+const label = i === -1 ? 'gonapi' : impl.slice(0,i)
+assert(/^[a-z0-9-]+$/.test(label), 'invalid benchmark label')
+const addon = require(path.resolve(i === -1 ? process.env.GONAPI_ADDON || path.join(__dirname, '../dist') : impl.slice(i+1)))
 const now = hrtime.bigint
 const widths = [1, 64]
 const count = 1024
@@ -70,14 +75,14 @@ async function main() {
   for (let i = 0; i < probes; i++) {
     for (const [width, timings] of latency) timings.push(await probe(width))
   }
-  console.log(JSON.stringify({ node: process.version, platform: process.platform, arch: process.arch }))
+  console.log(JSON.stringify({ implementation: label, node: process.version, platform: process.platform, arch: process.arch }))
   for (const [width, timings] of samples) {
     console.log(JSON.stringify({ name: 'doubleAsync', width, count, rounds,
       medianNsPerCall: percentile(timings, 0.5), samplesNsPerCall: timings.map(Math.round) }))
   }
   for (const [width, timings] of latency) {
     console.log(JSON.stringify({ name: 'setImmediate', width, probes,
-      p50Ns: percentile(timings, 0.5), p95Ns: percentile(timings, 0.95), maxNs: Math.max(...timings) }))
+      p50Ns: percentile(timings, 0.5), p95Ns: percentile(timings, 0.95), p99Ns: percentile(timings, 0.99), maxNs: Math.max(...timings) }))
   }
 }
 

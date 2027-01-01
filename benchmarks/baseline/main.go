@@ -16,4 +16,8 @@ func init() {
 	napi.Export("copyView", napi.Func1(basic.CopyBytes))
 	napi.Export("read", napi.Func1(basic.Read))
 	napi.Export("makeUser", napi.Func1(basic.MakeUser))
+	napi.Export("readMany", napi.Func1(basic.ReadMany))
+	napi.Export("makeMany", napi.Func1(basic.MakeMany))
+	napi.Export("xorBytes", napi.Func1(func(input []byte) []byte { return basic.XorBytes(bytes.Clone(input)) }))
+	napi.Export("xorInPlace", napi.Proc1(func(input []byte) { basic.XorBytes(input) }))
 }
