@@ -1,0 +1,62 @@
+name: Windows cross reproducibility diagnostic
+
+on:
+  push:
+    branches: [diagnostic/windows-repro]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-repro-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOFLAGS: -trimpath
+  GOTOOLCHAIN: local
+
+jobs:
+  windows-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Compare cached-context and independent clean Windows builds
+        shell: bash
+        run: |
+          go build -trimpath -o .gonapi-rehearsal ./cmd/gonapi
+          ./.gonapi-rehearsal toolchain install
+          cli="$PWD/.gonapi-rehearsal"
+          work="$PWD"
+          build() {
+            "$cli" pack -compiler zig -cache=false -target win32-x64 -source examples/basic -out .gonapi-pack \
+              -name @gonapi-rehearsal/basic -version 0.1.0-preview.0 -license MIT -license-file "$PWD/LICENSE"
+            node tests/cross.cjs .gonapi-pack --targets win32-x64
+            node tests/archives.cjs .gonapi-pack .gonapi-archives
+          }
+          build
+          for variant in a b; do
+            git worktree add --detach "$RUNNER_TEMP/repro-$variant" HEAD
+            (
+              cd "$RUNNER_TEMP/repro-$variant"
+              export GOCACHE="$RUNNER_TEMP/cache-go-$variant"
+              export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/cache-zig-$variant"
+              build
+            )
+          done
+          printf 'Default cache context vs independent build A\n'
+          node tests/compare-archives.cjs "$work/.gonapi-archives" "$RUNNER_TEMP/repro-a/.gonapi-archives" || true
+          printf 'Independent cold builds A vs B\n'
+          node tests/compare-archives.cjs "$RUNNER_TEMP/repro-a/.gonapi-archives" "$RUNNER_TEMP/repro-b/.gonapi-archives" || true
+          cmp -s "$RUNNER_TEMP/repro-a/.gonapi-archives/archives.json" "$RUNNER_TEMP/repro-b/.gonapi-archives/archives.json"
