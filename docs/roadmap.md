@@ -18,6 +18,7 @@ requirements. A managed compiler handles the common cross-build path.
 | P8 · Stable release | Compatibility policy, release rehearsal, issue handling and upgrade guidance | [Release review](release.md) requires a passing matrix, continuous soak evidence, two independent builds, and approval for distribution. No public release is implied by a commit. |
 
 The [current candidate review](candidate.md) tracks the newer matrix, build digests, benchmark comparisons and remaining qualification work.
+The [production-readiness plan](hardening.md) tracks the expanded P7/P8 work.
 
 ## Distribution checks
 
