@@ -44,3 +44,31 @@ An account that controls the host can still replace these records. Transfer
 the completed evidence to independently managed immutable storage if needed.
 Require a zero supervisor exit, a passing result and a matching external
 record of the uninterrupted run. Missing or partial records are inconclusive.
+
+## Recheck a completed run after transfer
+
+Copy the four original files from **one** attempt. Do not start or stop the
+original process to inspect it. If `result.json` has not been written, there is
+no completed result; a missing file does not by itself tell you whether the
+process is still running. For the reviewed Linux x64 candidate at `5ae6b05b`,
+run on a separate machine from this checkout:
+
+```sh
+python3 -B verification/check_qualification.py /path/to/copied-attempt \
+  --pins verification/candidates/5ae6b05b-linux-x64.json
+```
+
+The pins come from the [candidate record](../docs/candidate.md), not from the
+copied attempt. Pass a physical bundle path (no symlinks) and unmodified
+supervisor records. The checker and supervisor must match those pins; the code
+executed to recheck the transcript is local, never taken from the bundle.
+For a new candidate, independently record its full revision, exact Node
+version, source/package/native hashes, and the hashes of its supervisor and
+transcript checker before the attempt.
+
+A zero exit reports **internally consistent evidence**, not attestation of
+who ran the process, when the files were copied, or that the supervisor exited
+zero. Keep that independent host/exit record. This check replays the original
+full-day log and budget rules, ties the start, process and result records to
+the same candidate, and does not credit incomplete, merged or counts-only
+runs. Unknown metadata fields and out-of-deadline transcripts fail closed. No output files are written.

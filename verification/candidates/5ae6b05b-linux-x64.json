@@ -1,0 +1,9 @@
+{
+  "revision": "5ae6b05b59f07526e68758369c176a452a1399f1b704044e03a78a9e0e90a02c",
+  "sourceSha256": "041be77d3dcdfb6095e794a94864c7b80d4eacdc9ecee61a9a6f33cd6ec2521b",
+  "binarySha256": "cadb870c5d69e4fee90119a45939c1b8d5d62ba8eeda08f950304ffbd970536c",
+  "packageSha256": "35e362bea7827619d938f70df3181e6eac7aae8ef8637d5a8ac20bac964cf525",
+  "supervisorSha256": "8b7dbae86d34e9ba0a1b1463fdce6d9715fc2b1166cdff3832407ff25c77631f",
+  "checkerSha256": "fd31d9ac758c7e430e9bc0475d62c78dcdbfdfd54a75cd17f78ad88438ab6edd",
+  "node": "v24.24.0"
+}

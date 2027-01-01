@@ -44,6 +44,7 @@ jobs:
       - name: Test qualification supervisor and archive reproducibility
         run: |
           python3 -B verification/test_qualify.py
+          python3 -B verification/test_check_qualification.py
           python3 -B verification/release_cli.py --self-test
       - run: go vet ./...
       - run: go test -race -count=1 ./...
