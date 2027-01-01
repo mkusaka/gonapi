@@ -9,7 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/mkusaka/gonapi/internal/codegen"
 	"github.com/mkusaka/gonapi/internal/compiler"
@@ -22,6 +25,9 @@ type Options struct {
 	Include, Tags                 []string
 	Offline, Debug, Emit          bool
 	Meta                          pack.Meta
+	Jobs                          int
+	// Progress is optional and is called serially with a stage and target ID.
+	Progress func(stage, target string)
 }
 
 // Env keeps Go tests, type discovery, and native compilation on the same target.
@@ -45,21 +51,59 @@ func (o Options) Load(ctx context.Context, t toolchain.Target) (*compiler.Packag
 	return p, env, err
 }
 
-// Snapshot publishes a completed artifact set. Only replace directories whose
-// files match the last manifest; never recursively clean user-supplied paths.
-func Snapshot(out string, write func(string) error) error {
+// reserveOutput serializes builds and cleanup of the same pathname. Its
+// deterministic location makes an interrupted replacement recoverable.
+func reserveOutput(out string) (string, string, error) {
 	out, err := filepath.Abs(out)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	parent := filepath.Dir(out)
 	if out == parent {
-		return errors.New("choose a dedicated output directory")
+		return "", "", errors.New("choose a dedicated output directory")
 	}
 	if err = os.MkdirAll(parent, 0755); err != nil {
+		return "", "", err
+	}
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", "", err
+	}
+	out = filepath.Join(parent, filepath.Base(out))
+	lock := out + ".gonapi-lock"
+	if err := os.Mkdir(lock, 0700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return "", "", errors.New("output is reserved: wait for the active command or inspect the .gonapi-lock directory")
+		}
+		return "", "", err
+	}
+	return out, lock, nil
+}
+
+// Snapshot publishes a completed artifact set. Only replace directories whose
+// files match the last manifest; never recursively clean user-supplied paths.
+// Between renames, previous is retained in the reservation directory for
+// recovery after an interruption.
+func Snapshot(out string, write func(string) error) (retErr error) {
+	out, lock, err := reserveOutput(out)
+	if err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(parent, ".gonapi-stage-")
+	defer func() {
+		// A nonempty lock intentionally survives failed rollback or process
+		// interruption. Do not recursively remove a recoverable set.
+		if err := os.Remove(lock); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("release output reservation: %w", err))
+		}
+	}()
+	if _, err := os.Lstat(out); err == nil {
+		if !owned(out) {
+			return errors.New("output contains unmanaged or modified files; choose a new -out directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(out), ".gonapi-stage-")
 	if err != nil {
 		return err
 	}
@@ -81,7 +125,7 @@ func Snapshot(out string, write func(string) error) error {
 	if !owned(out) {
 		return errors.New("output contains unmanaged or modified files; choose a new -out directory")
 	}
-	backup := stage + ".old"
+	backup := filepath.Join(lock, "previous")
 	if err = os.Rename(out, backup); err != nil {
 		return err
 	}
@@ -91,6 +135,37 @@ func Snapshot(out string, write func(string) error) error {
 	return os.RemoveAll(backup)
 }
 
+// boundedTargets runs disjoint target work and drains workers before returning
+// so the enclosing snapshot can safely discard its staging directory.
+func boundedTargets(ctx context.Context, count, jobs int, run func(context.Context, int) error) error {
+	if jobs < 0 {
+		return errors.New("jobs must be nonnegative")
+	}
+	if jobs == 0 {
+		jobs = max(1, min(2, runtime.GOMAXPROCS(0)/2))
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	for range min(count, jobs) {
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1) - 1)
+				if i >= count {
+					return
+				}
+				if err := run(ctx, i); err != nil {
+					cancel(err)
+					return
+				}
+			}
+		})
+	}
+	workers.Wait()
+	return context.Cause(ctx)
+}
+
 func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, split bool) error {
 	if len(targets) == 0 {
 		return errors.New("no build targets")
@@ -98,46 +173,94 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 	if !split && len(targets) != 1 {
 		return errors.New("multiple targets require pack")
 	}
-	return Snapshot(o.Out, func(stage string) error {
-		var first *compiler.Package
-		for _, t := range targets {
-			p, env, err := o.Load(ctx, t)
+	if o.Jobs < 0 {
+		return errors.New("jobs must be nonnegative")
+	}
+	if o.Source == "" {
+		o.Source = "."
+	}
+	seen := map[string]bool{}
+	for _, t := range targets {
+		if seen[t.ID] {
+			return fmt.Errorf("duplicate target %s", t.ID)
+		}
+		seen[t.ID] = true
+	}
+	var progressMu sync.Mutex
+	progress := func(stage, target string) {
+		if o.Progress != nil {
+			progressMu.Lock()
+			defer progressMu.Unlock()
+			o.Progress(stage, target)
+		}
+	}
+	err := Snapshot(o.Out, func(stage string) error {
+		// Resolve environments first so the managed compiler is installed
+		// once before the parallel target workers use its cache.
+		envs := make([][]string, len(targets))
+		for i, t := range targets {
+			progress("prepare", t.ID)
+			env, err := o.Env(ctx, t)
 			if err != nil {
-				return err
+				return fmt.Errorf("%s: %w", t.ID, err)
 			}
-			if first == nil {
-				first = p
-				if o.Meta.Name == "" {
-					o.Meta.Name = strings.ToLower(p.Name)
-				}
-				if o.Meta.Version == "" {
-					o.Meta.Version = "0.0.0"
-				}
-				if err = o.Meta.Validate(); err != nil {
-					return err
-				}
-			} else if first.DTS() != p.DTS() {
-				return fmt.Errorf("target %s has a different API", t.ID)
+			envs[i] = env
+		}
+		packages := make([]*compiler.Package, len(targets))
+		err := boundedTargets(ctx, len(targets), o.Jobs, func(ctx context.Context, i int) error {
+			t, env := targets[i], envs[i]
+			progress("generate", t.ID)
+			p, err := compiler.LoadWithContext(ctx, o.Source, compiler.Options{ImportPath: o.Import, Include: o.Include, Tags: o.Tags, Env: env})
+			if err != nil {
+				return fmt.Errorf("%s: %w", t.ID, err)
 			}
+			packages[i] = p
 			files, err := codegen.Generate(p)
 			if err != nil {
-				return err
+				return fmt.Errorf("%s: %w", t.ID, err)
 			}
 			dir := stage
 			if split {
 				dir = filepath.Join(stage, t.ID)
-				if err = pack.Write(dir, pack.PlatformFiles(o.Meta, t)); err != nil {
+				if err := os.MkdirAll(dir, 0755); err != nil {
 					return err
 				}
 			}
 			if genOnly || o.Emit {
-				if err = pack.Write(filepath.Join(dir, "generated"), files); err != nil {
+				if err := pack.Write(filepath.Join(dir, "generated"), files); err != nil {
 					return err
 				}
 			}
 			if !genOnly {
-				if err = o.native(ctx, t.ID, env, files, dir); err != nil {
+				progress("compile", t.ID)
+				if err := o.native(ctx, t.ID, env, files, dir); err != nil {
 					return fmt.Errorf("%s: %w", t.ID, err)
+				}
+			}
+			progress("done", t.ID)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		first := packages[0]
+		if o.Meta.Name == "" {
+			o.Meta.Name = strings.ToLower(first.Name)
+		}
+		if o.Meta.Version == "" {
+			o.Meta.Version = "0.0.0"
+		}
+		if err := o.Meta.Validate(); err != nil {
+			return err
+		}
+		api := first.DTS()
+		for i, t := range targets {
+			if i != 0 && packages[i].DTS() != api {
+				return fmt.Errorf("target %s has a different API", t.ID)
+			}
+			if split {
+				if err := pack.Write(filepath.Join(stage, t.ID), pack.PlatformFiles(o.Meta, t)); err != nil {
+					return err
 				}
 			}
 		}
@@ -145,14 +268,26 @@ func (o Options) Run(ctx context.Context, targets []toolchain.Target, genOnly, s
 		if split {
 			root = filepath.Join(stage, "main")
 		} else {
+			o.Meta = o.Meta.ForTarget(targets[0])
 			targets = nil
 		}
 		js, err := pack.Files(first, o.Meta, targets)
 		if err != nil {
 			return err
 		}
-		return pack.Write(root, js)
+		if err := pack.Write(root, js); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		progress("finalize", "")
+		return nil
 	})
+	if err == nil {
+		progress("complete", "")
+	}
+	return err
 }
 
 // A random package directory becomes part of the import path in Go build

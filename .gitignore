@@ -49,3 +49,5 @@ node_modules/
 /npm-check-win/
 /inspect/
 /benchmarks/napi-rs/target/
+
+*.gonapi-lock/

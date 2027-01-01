@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -77,7 +78,16 @@ func owned(dir string) bool {
 }
 
 // Clean refuses untracked or edited outputs.
-func Clean(dir string) error {
+func Clean(dir string) (retErr error) {
+	dir, lock, err := reserveOutput(dir)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := os.Remove(lock); err != nil {
+			retErr = errors.Join(retErr, err)
+		}
+	}()
 	if _, err := os.Lstat(filepath.Join(dir, stamp)); err != nil || !owned(dir) {
 		return fmt.Errorf("not an unchanged gonapi output")
 	}

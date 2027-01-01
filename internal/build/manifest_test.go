@@ -33,3 +33,55 @@ func TestSnapshot(t *testing.T) {
 		t.Fatal("lost edits")
 	}
 }
+
+func TestSnapshotReservation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dist")
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- Snapshot(dir, func(stage string) error {
+			close(entered)
+			<-resume
+			return os.WriteFile(filepath.Join(stage, "file"), []byte("new"), 0644)
+		})
+	}()
+	<-entered
+	if err := Snapshot(dir, func(string) error { t.Error("second writer entered"); return nil }); err == nil {
+		t.Error("concurrent output accepted")
+	}
+	if err := Clean(dir); err == nil {
+		t.Error("cleanup while publishing accepted")
+	}
+	close(resume)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir + ".gonapi-lock"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reservation leaked", err)
+	}
+	if err := Clean(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInterruptedOutputPreserved(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dist")
+	backup := filepath.Join(dir+".gonapi-lock", "previous")
+	if err := os.MkdirAll(backup, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(backup, "sentinel")
+	if err := os.WriteFile(file, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Snapshot(dir, func(string) error { return nil }); err == nil {
+		t.Fatal("recovery data overwritten")
+	}
+	if err := Clean(dir); err == nil {
+		t.Fatal("recovery data removed")
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "old" {
+		t.Fatal("recovery data lost", err)
+	}
+}

@@ -15,6 +15,9 @@ import (
 
 const noticeName = "THIRD-PARTY-NOTICES.txt"
 
+// MinimumNodeVersion is the earliest Node release line tested on the native matrix.
+const MinimumNodeVersion = ">=22"
+
 //go:embed THIRD-PARTY-NOTICES.txt
 var notices string
 
@@ -26,20 +29,28 @@ type Conditions struct {
 }
 
 type Meta struct {
-	Name     string            `json:"name"`
-	Version  string            `json:"version"`
-	Main     string            `json:"main"`
-	Types    string            `json:"types,omitempty"`
-	Files    []string          `json:"files"`
-	Exports  *Conditions       `json:"exports,omitempty"`
-	Optional map[string]string `json:"optionalDependencies,omitempty"`
-	OS       []string          `json:"os,omitempty"`
-	CPU      []string          `json:"cpu,omitempty"`
-	Libc     []string          `json:"libc,omitempty"`
+	Name        string            `json:"name"`
+	Version     string            `json:"version"`
+	Description string            `json:"description,omitempty"`
+	License     string            `json:"license,omitempty"`
+	Repository  string            `json:"repository,omitempty"`
+	Homepage    string            `json:"homepage,omitempty"`
+	Author      string            `json:"author,omitempty"`
+	Engines     map[string]string `json:"engines,omitempty"`
+	Main        string            `json:"main"`
+	Types       string            `json:"types,omitempty"`
+	Files       []string          `json:"files"`
+	Exports     *Conditions       `json:"exports,omitempty"`
+	Optional    map[string]string `json:"optionalDependencies,omitempty"`
+	OS          []string          `json:"os,omitempty"`
+	CPU         []string          `json:"cpu,omitempty"`
+	Libc        []string          `json:"libc,omitempty"`
 }
 
 func (m Meta) Manifest() []byte { b, _ := json.MarshalIndent(m, "", "  "); return append(b, '\n') }
 
+// Files generates the root package (split if platform packages are specified).
+// A direct native package passes its platform constraints in m.
 func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string][]byte, error) {
 	if m.Name == "" {
 		m.Name = strings.ToLower(p.Name)
@@ -50,6 +61,7 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
+	m.Engines = map[string]string{"node": MinimumNodeVersion}
 	m.Main = "index.js"
 	m.Types = "index.d.ts"
 	m.Exports = &Conditions{Types: "./index.d.ts", Import: "./index.mjs", Require: "./index.js"}
@@ -85,7 +97,7 @@ func Files(p *compiler.Package, m Meta, targets []toolchain.Target) (map[string]
 // Keep the success path to a single literal require. Only diagnose a missing
 // platform dependency when resolution itself fails. A successfully resolved
 // module may raise MODULE_NOT_FOUND during its own initialization.
-const platformFallback = `default: throw new Error('Unsupported gonapi target ' + id)
+const platformFallback = `default: throw Object.assign(new Error('Unsupported gonapi target ' + id + '. This package does not contain a native binary for the current platform.'), { code: 'ERR_GONAPI_UNSUPPORTED_TARGET' })
 }
 } catch (error) {
   if (error?.code === 'MODULE_NOT_FOUND') {
@@ -94,6 +106,9 @@ const platformFallback = `default: throw new Error('Unsupported gonapi target ' 
       require.resolve(name)
     } catch (resolution) {
       if (resolution?.code === 'MODULE_NOT_FOUND') {
+        if (process.platform === 'linux' && process.report?.getReport && !process.report.getReport().header.glibcVersionRuntime) {
+          throw Object.assign(new Error('gonapi requires glibc on Linux', { cause: error }), { code: 'ERR_GONAPI_LIBC' })
+        }
         const missing = new Error('Missing native package or binary for ' + name + '. Reinstall with optional dependencies enabled.')
         missing.code = 'MODULE_NOT_FOUND'
         throw missing
@@ -101,18 +116,33 @@ const platformFallback = `default: throw new Error('Unsupported gonapi target ' 
     }
   }
   if (error?.code === 'ERR_DLOPEN_FAILED' && process.platform === 'linux' && process.report?.getReport && !process.report.getReport().header.glibcVersionRuntime) {
-    throw new Error('gonapi requires glibc on Linux', { cause: error })
+    throw Object.assign(new Error('gonapi requires glibc on Linux', { cause: error }), { code: 'ERR_GONAPI_LIBC' })
   }
   throw error
 }
 `
 
-func Platform(m Meta, t toolchain.Target) Meta {
-	r := Meta{Name: m.Name + "-" + t.ID, Version: m.Version, OS: []string{t.Platform}, CPU: []string{t.CPU}, Main: "addon.node", Files: []string{"addon.node", noticeName}}
+// ForTarget guards a native archive against installation on the wrong platform.
+func (m Meta) ForTarget(t toolchain.Target) Meta {
+	m.OS = []string{t.Platform}
+	m.CPU = []string{t.CPU}
+	m.Libc = nil
 	if t.OS == "linux" {
-		r.Libc = []string{"glibc"}
+		m.Libc = []string{"glibc"}
 	}
-	return r
+	m.Engines = map[string]string{"node": MinimumNodeVersion}
+	return m
+}
+
+func Platform(m Meta, t toolchain.Target) Meta {
+	m = m.ForTarget(t)
+	m.Name += "-" + t.ID
+	m.Main = "addon.node"
+	m.Files = []string{"addon.node", noticeName}
+	m.Types = ""
+	m.Exports = nil
+	m.Optional = nil
+	return m
 }
 
 func PlatformFiles(m Meta, t toolchain.Target) map[string][]byte {
