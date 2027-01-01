@@ -15,12 +15,14 @@ cp benchmarks/napi-rs/target/release/libgonapi_napi_rs_benchmark.so benchmarks/n
 for run in 1 2 3 4 5; do
   node benchmarks/run.cjs napi-go=benchmarks/baseline.node napi-rs=benchmarks/napi-rs.node
 done | node benchmarks/report.cjs
+node benchmarks/isolated.cjs gonapi=dist napi-go=benchmarks/baseline.node napi-rs=benchmarks/napi-rs.node | node benchmarks/report.cjs
 ```
 
 Run separate processes for async scheduling and startup.
 
 ```sh
 node benchmarks/async.cjs gonapi=dist
+node benchmarks/async.cjs napi-go=benchmarks/baseline.node
 node benchmarks/async.cjs napi-rs=benchmarks/napi-rs.node
 node benchmarks/startup.cjs gonapi=dist napi-go=benchmarks/baseline.node napi-rs=benchmarks/napi-rs.node
 ```
@@ -29,8 +31,10 @@ Use the same toolchain versions and host. The original nine cases remain
 available with older fixtures. New cases read and write vectors of records
 and transform owned or explicitly mutable borrowed bytes. Preflight checks
 observable results and ownership. Each process loads all compared add-ons
-for synchronous measurements; runtime and GC interactions can affect
-results. Startup and async measurements isolate implementations.
+for interleaved synchronous measurements; runtime and GC interactions can
+affect results. The isolated run uses the same synchronous cases in separate
+processes, in rotated order. Startup and async measurements also isolate
+implementations.
 
 Rust can transfer an independently owned Vec to the VM without copying
 where external buffers are supported. Go cannot give JS a pointer into

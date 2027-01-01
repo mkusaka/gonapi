@@ -242,8 +242,9 @@ test named string types and unmatched UTF-16 surrogates.
 
 The same host ran separate processes for immediately resolved asynchronous
 arithmetic. Medians per call for concurrency 1 and 64 were 29,972 and
-3,510 ns for gonapi and 44,956 and 7,023 ns for napi-rs. Event-loop latency
-varied. These runs use different Go and Tokio schedulers, check equal
+3,510 ns for gonapi and 44,956 and 7,023 ns for napi-rs. The napi-go adapter
+used its actual Async1 API and measured 30,552 and 3,808 ns on this host.
+Event-loop latency varied. These runs use different Go and Tokio schedulers, check equal
 results and are not a full async application comparison.
 
 Nine subprocess samples for each add-on measured load plus a first call.

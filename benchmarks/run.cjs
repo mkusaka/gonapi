@@ -3,9 +3,13 @@
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const os = require('node:os')
-const implementations = ['gonapi']
-const impls = [require(path.resolve(process.env.GONAPI_ADDON || path.join(__dirname, '../dist')))]
-for (const arg of process.argv.slice(2)) {
+const args = process.argv.slice(2)
+const only = args[0] === '--only'
+if (only) args.shift()
+assert(!only || args.length === 1, '--only requires one LABEL=FILE argument')
+const implementations = only ? [] : ['gonapi']
+const impls = only ? [] : [require(path.resolve(process.env.GONAPI_ADDON || path.join(__dirname, '../dist')))]
+for (const arg of args) {
   const separator = arg.indexOf('=')
   const label = separator === -1 ? 'napi-go' : arg.slice(0, separator)
   const file = separator === -1 ? arg : arg.slice(separator + 1)

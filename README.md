@@ -18,12 +18,17 @@ From a checkout, install the CLI and create an example project.
 
 ```sh
 go install ./cmd/gonapi
-gonapi new hello
+gonapi new hello -module example.com/hello -name @example/hello
 cd hello
-gonapi build
+gonapi doctor
+npm run build
+npm test
 node -e "console.log(require('./dist').add(20, 22))"
 ```
 
+The scaffold includes an ordinary Go module, Go and JavaScript tests,
+an npm project, TypeScript type checking and development scripts. Run
+`npm install` and `npm run typecheck` to check the generated declarations.
 The generated project includes this function.
 
 ```go
@@ -41,6 +46,9 @@ importable Go module.
 gonapi build -import strings -include TrimSpace,HasPrefix -out strings-addon
 node -e "console.log(require('./strings-addon').trimSpace(' hello '))"
 ```
+
+See the [developer workflow](docs/ux.md) for monorepos, local module
+replacements, compiler diagnostics, offline builds and watch configuration.
 
 ## Using Go from JavaScript
 
@@ -96,16 +104,17 @@ Dependencies requiring additional native libraries may need a custom sysroot.
 
 | Command | Result |
 | --- | --- |
-| `gonapi doctor` | Check tools on PATH, the CLI Go version and the configured Zig version |
+| `gonapi doctor [-check] [-json]` | Inspect the selected source and tools; optionally link and load the addon |
 | `gonapi explain` | Print generated declaration surface |
 | `gonapi gen` | Emit sources for inspection without linking |
 | `gonapi build -emit-c` | Build a single package and preserve generated sources |
-| `gonapi dev` | Rebuild on Go file and module metadata changes under the source directory |
+| `gonapi dev` | Rebuild on source, local dependency and workspace changes |
 | `gonapi test` | Run Go tests, build and run Node tests |
 | `gonapi pack -all` | Prepare a loader and per-platform package directories |
 | `gonapi clean -out dist` | Remove an unchanged output directory |
 
-Restart dev mode after changing configuration, C code or external dependencies.
+The watcher reads project configuration and discovers local dependencies.
+Configure extra watch roots for build inputs outside the local Go graph.
 Use separate output directories for local builds and package staging. Generated
 directories are replaced only when their contents match the last manifest.
 A build reserves a temporary package directory inside the source tree. Avoid
@@ -119,6 +128,7 @@ targets require glibc. Check each target on its own host before publishing.
 ## Development
 
 - [Architecture and trade-offs](docs/design.md)
+- [Developer workflow](docs/ux.md)
 - [Compatibility review](docs/compatibility.md) and [package inventory](docs/packaging.md)
 - [Benchmarks](benchmarks/README.md)
 - [Verification and stress tests](verification/README.md)

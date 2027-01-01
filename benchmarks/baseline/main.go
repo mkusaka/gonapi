@@ -10,6 +10,7 @@ import (
 func main() {}
 func init() {
 	napi.Export("noop", napi.Proc0(basic.Noop))
+	napi.Export("doubleAsync", napi.Async1(basic.DoubleAsync))
 	napi.Export("add", napi.Func2(basic.Add))
 	napi.Export("echo", napi.Func1(basic.Echo))
 	napi.Export("copyBytes", napi.Func1(func(input []byte) []byte { return basic.CopyBytes(bytes.Clone(input)) }))
