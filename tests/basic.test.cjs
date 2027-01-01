@@ -38,6 +38,37 @@ test('instances and independent handles',()=>{
   assert.deepEqual([a.increment(),a.increment(),b.increment()],[1,2,1])
   assert.throws(()=>a.increment.call({}))
 })
+test('class transfer tokens are private and aliases survive pending work and disposal', async () => {
+  const original = new addon.Counter()
+  const alias = addon.counterAlias(original)
+  assert(alias instanceof addon.Counter)
+  assert.notEqual(alias, original)
+  assert.equal(original.increment(), 1)
+  assert.equal(alias.increment(), 2)
+  const unexpected = () => { throw Error('constructor inspected unrelated token') }
+  const proxy = new Proxy({}, { get: unexpected, getPrototypeOf: unexpected })
+  // Counter accepts extra arguments. None of these caller-supplied values
+  // may be mistaken for a private transfer of an existing native instance.
+  for (const argument of [{}, Object.create(null), proxy, Symbol('token'), original, alias]) {
+    const unrelated = new addon.Counter(argument)
+    assert.equal(unrelated.increment(), 1)
+    unrelated.dispose()
+  }
+  assert.equal(original.increment(), 3)
+  assert.equal(await alias.delay(1), 3)
+  const later = addon.counterAlias(alias)
+  const pending = later.delay(10)
+  original.dispose()
+  alias.dispose()
+  later.dispose()
+  later.dispose()
+  assert.equal(await pending, 3)
+  await assert.rejects(later.delay(1), { code: 'ERR_GONAPI_CLOSED' })
+  assert.equal(addon.counterAlias(null), null)
+  const fresh = new addon.Counter()
+  assert.equal(fresh.increment(), 1)
+  fresh.dispose()
+})
 test('async capacity is bounded and available again after delivery', async () => {
   // No yield between calls. Workers may finish immediately, but delivery
   // cannot decrement the pending count until the next event-loop turn.

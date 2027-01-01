@@ -143,6 +143,38 @@ func TestAllWindowsAssets(t *testing.T) {
 	}
 }
 
+func TestClassTransferUsesScopedObjectIdentity(t *testing.T) {
+	p := &compiler.Package{
+		Path: "example.org/classes",
+		Funcs: []compiler.Func{
+			{GoName: "NewCounter", JSName: "Counter", Constructor: true},
+			{GoName: "Factory", JSName: "factory", Result: compiler.Type{Kind: "class", Name: "Counter", GoName: "*target.Counter"}},
+		},
+	}
+	files, err := Generate(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := string(files["binding.c"])
+	for _, unused := range []string{"napi_create_external", "napi_get_value_external"} {
+		if strings.Contains(code, unused) {
+			t.Errorf("class transfer must not allocate External wrappers: %s", unused)
+		}
+	}
+	for _, want := range []string{
+		"napi_create_object(e,&token)",
+		"napi_strict_equals(e,arg,t->token,&same)!=napi_ok||!same",
+		"#define napi_strict_equals api.p_napi_strict_equals",
+		"o->transferring=previous;",
+		"t->index!=index||!t->f->result_handle",
+		"if(wrapped)transfer->result_handle=0;",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("missing class transfer invariant: %s", want)
+		}
+	}
+}
+
 func TestAsyncShutdownOwnsReferences(t *testing.T) {
 	p := &compiler.Package{
 		Path:  "example.org/work",

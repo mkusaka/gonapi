@@ -6,7 +6,7 @@ test -f "$out/index.d.ts"
 sample=$(mktemp -d "$out/types.XXXXXXXX")
 trap 'rm -rf "$sample"' EXIT
 cat > "$sample/consumer.ts" <<'TS'
-import { add, noop, divide, echo, copyBytes, copyView, read, makeUser, doubleAsync, Counter, type User } from '../index.js'
+import { add, noop, divide, echo, copyBytes, copyView, read, makeUser, doubleAsync, Counter, counterAlias, type User } from '../index.js'
 import type { Buffer } from 'node:buffer'
 
 const user: User = makeUser(1)
@@ -16,6 +16,10 @@ const bytes: Buffer = copyBytes(new Uint8Array(3))
 const viewed: Buffer = copyView(bytes)
 const counter = new Counter()
 const n: number = counter.increment()
+const alias: Counter | null = counterAlias(counter)
+if (alias) alias.dispose()
+// @ts-expect-error a direct pointer result may be nil
+const requiredCounter: Counter = counterAlias(null)
 const nothing: void = noop()
 const task: Promise<number> = doubleAsync(n, { signal: new AbortController().signal })
 

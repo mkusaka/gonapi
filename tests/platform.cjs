@@ -108,7 +108,13 @@ async function exercise() {
     validateInstall({ main, platform, native }, records, lock)
     if (advanced) validateInstall(advanced, advancedRecords, lock)
     const checks = `
-      if (add(4, 5) !== 9 || new Counter().increment() !== 1) throw Error('runtime mismatch')
+      const original = new Counter()
+      if (add(4, 5) !== 9 || original.increment() !== 1) throw Error('runtime mismatch')
+      const alias = counterAlias(original)
+      if (!(alias instanceof Counter) || alias === original || alias.increment() !== 2) throw Error('class transfer mismatch')
+      original.dispose()
+      if (alias.increment() !== 3) throw Error('shared class handle closed early')
+      alias.dispose()
       if (await doubleAsync(4) !== 8) throw Error('async mismatch')
       if (typeof $gonapi.configure !== 'function' || typeof $gonapi.stats !== 'function') throw Error('missing async runtime')
       if (typeof iterate !== 'function') throw Error('missing stream helper')
@@ -119,12 +125,12 @@ async function exercise() {
       if (!(await stream.return()).done || closed !== 2) throw Error('stream helper cleanup mismatch')
     `
     run(process.execPath, ['--input-type=commonjs', '-e', `
-      const { add, Counter, doubleAsync, $gonapi } = require(${name})
+      const { add, Counter, counterAlias, doubleAsync, $gonapi } = require(${name})
       const { iterate } = require(${JSON.stringify(main.name + '/stream')})
       ;(async () => { ${checks} })().catch(() => { process.exitCode = 1 })
     `])
     run(process.execPath, ['--input-type=module', '-e', `
-      import { add, Counter, doubleAsync, $gonapi } from ${name}
+      import { add, Counter, counterAlias, doubleAsync, $gonapi } from ${name}
       import { iterate } from ${JSON.stringify(main.name + '/stream')}
       ${checks}
     `])

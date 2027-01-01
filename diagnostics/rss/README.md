@@ -147,19 +147,18 @@ This compares 14 fresh processes on a single runner, 200 rounds of 32 Workers
 per arm. Each arm's prespecified slope uses rounds 101–200. A local
 `split-smoke` uses two rounds of four Workers and reports no slope.
 
-The regular generated addon is compared with a disposable build in which
-only the private class-transfer token changes. The latter uses a short-lived
-JavaScript object and strict identity during construction, instead of passing
-the address of a C transfer to an external. Both builds must return distinct
-aliases of the same counter and leave the second one usable after disposing
-the first. Neither library is a release artifact.
-
 The controls separate pending JS from native waits, completed native calls
 from canceled calls, and construction alone from an alias return. They vary
-the number of aliases from one to nine and change the token representation
-for nine aliases, nine pending class calls or one alias mixed with eight
-non-class waits. The grouping and termination assertions are the same for
-both token variants. The output retains the request and class counts to
-check this distinction. Alias count dependence plus reversal in the identity
-variant would isolate a cost of the token path. It would not explain a
-slope common to all Workers or establish a particular upstream failure.
+the number of aliases from one to nine. Both current builds use the ordinary
+JS object identity token. Both must return distinct aliases of the same
+counter and leave the second usable after disposal of the first. Three arms
+repeat with the Go memory accessor enabled: nine aliases, nine pending
+class calls or one alias mixed with eight non-class waits. Neither library
+is a release artifact.
+
+For the **historical** External-versus-object experiment, use the exact
+[pre-fix revision](https://github.com/mkusaka/gonapi/commit/f4b04f4c6f8c8181a21d3e6e5da99adffac04f9fee46e0ff2c0943a512ac5606)
+and its own script. Its plain build used the original External token; its
+second build changed just the generated transfer mechanism. Do not compare
+the label "plain" across revisions as if it were the same binary. See the
+[allocator measurements](../../benchmarks/results/2027-01-02-rss/allocator.md).

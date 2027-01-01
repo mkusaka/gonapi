@@ -3,6 +3,7 @@ static void release_handle(napi_env e, void *p, void *hint) { goRelease((uintptr
 typedef struct class_transfer {
   frame *f;
   size_t index;
+  napi_value token;
 } class_transfer;
 
 static void release_frame_handle(frame *f) {
@@ -53,6 +54,8 @@ static bool wrap_handle(napi_env e,napi_value value,const napi_type_tag *tag,uin
 }
 
 // A factory return uses a private, native one-shot constructor operation.
+// A plain object provides identity without the native External wrapper,
+// whose weak callback is not guaranteed to run on forced isolate teardown.
 // The token is compared against the active transfer before data is read.
 // The actual Go handle remains owned by the frame until wrapping succeeds.
 static bool class_output(napi_env e,const slot *s,napi_value *value,size_t index) {
@@ -62,8 +65,8 @@ static bool class_output(napi_env e,const slot *s,napi_value *value,size_t index
   if(!o||index>=o->class_count)return false;
   napi_value ctor,token;
   CHECK(napi_get_reference_value(e,o->classes[index],&ctor));
-  class_transfer transfer={f,index};
-  CHECK(napi_create_external(e,&transfer,NULL,NULL,&token));
+  CHECK(napi_create_object(e,&token));
+  class_transfer transfer={f,index,token};
   void *previous=o->transferring;o->transferring=&transfer;
   napi_status status=napi_new_instance(e,ctor,1,&token,value);
   o->transferring=previous;
@@ -72,9 +75,9 @@ static bool class_output(napi_env e,const slot *s,napi_value *value,size_t index
 static bool class_transfer_input(napi_env e,napi_value arg,owner *o,size_t index,frame **out) {
   *out=NULL;
   if(!o||!o->transferring)return false;
-  void *token=NULL;
-  if(napi_get_value_external(e,arg,&token)!=napi_ok||token!=o->transferring)return false;
   class_transfer *t=o->transferring;
+  bool same=false;
+  if(napi_strict_equals(e,arg,t->token,&same)!=napi_ok||!same)return false;
   if(t->index!=index||!t->f->result_handle)return false;
   *out=t->f;
   return true;

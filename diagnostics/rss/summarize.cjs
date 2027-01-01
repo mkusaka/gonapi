@@ -118,7 +118,8 @@ function summarize(text, { requirePostRound = false } = {}) {
       assert.equal(w.workerSync, mode === 'sync-cgo' ? n : 0)
       assert.equal(w.workerJSAsync, mode === 'pure-js' ? n : 0)
       assert.equal(w.workerAsync, (mode === 'settled' || mode.startsWith('pending-')) ? n : 0)
-      assert.equal(w.workerClassConstructors ?? 0, mode.startsWith('class-') ? n : 0)
+      const constructors = mode.startsWith('class-') || mode === 'pending-class' ? n : 0
+      assert.equal(w.workerClassConstructors ?? 0, mode === 'pending-mixed' ? w.workers : constructors)
       const aliases = ['class-alias', 'pending-class'].includes(mode) ? n : 0
       assert.equal(w.workerClassAliases, mode === 'pending-mixed' ? w.workers : aliases)
     }

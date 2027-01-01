@@ -44,6 +44,11 @@ test('classes validate receivers and retain an instance across async work', asyn
   assert.equal(label.text(), 'hello')
   assert.throws(() => addon.Accumulator(0), TypeError)
   assert.throws(() => addon.Label.prototype.text.call({}), TypeError)
+  const unexpected = () => { throw Error('constructor inspected unrelated token') }
+  const proxy = new Proxy({}, { get: unexpected, getPrototypeOf: unexpected })
+  for (const argument of [{}, Object.create(null), proxy, Symbol('token'), label]) {
+    assert.throws(() => new addon.Accumulator(argument), TypeError)
+  }
   await assert.rejects(addon.Accumulator.prototype.increment.call(label, 1), TypeError)
   const pending = new addon.Accumulator(12).increment(10)
   global.gc?.()
@@ -234,9 +239,14 @@ test('factories, direct class arguments and explicit disposal preserve shared id
   // The in-flight Go call retained the object after the original wrapper
   // was disposed. Both remaining wrappers still share its lock and value.
   assert.equal(addon.readBoth(alias, result), 22)
+  const returnedAlias = addon.alias(result)
+  assert(returnedAlias instanceof addon.Accumulator)
+  assert.notEqual(returnedAlias, result)
   alias.dispose()
   assert.equal(await result.increment(1), 12)
   result.dispose()
+  assert.equal(await returnedAlias.increment(1), 13)
+  returnedAlias.dispose()
 })
 
 test('a later JavaScript getter can dispose an earlier class argument safely', () => {

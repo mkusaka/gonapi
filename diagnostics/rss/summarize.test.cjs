@@ -168,8 +168,8 @@ test('split controls validate operation counts and distinguish class constructio
     ['class-only', 9, { workerClassConstructors: 9 }],
     ['class-alias', 1, { workerClassConstructors: 1, workerClassAliases: 1 }],
     ['class-alias', 9, { workerClassConstructors: 9, workerClassAliases: 9 }],
-    ['pending-class', 9, { workerClassAliases: 9, workerAsync: 9 }],
-    ['pending-mixed', 9, { workerClassAliases: 1, workerAsync: 9 }],
+    ['pending-class', 9, { workerClassConstructors: 9, workerClassAliases: 9, workerAsync: 9 }],
+    ['pending-mixed', 9, { workerClassConstructors: 1, workerClassAliases: 1, workerAsync: 9 }],
     ['pending-waits', 9, { workerAsync: 9 }],
     ['pure-js', 9, { workerJSAsync: 9 }],
     ['sync-cgo', 9, { workerSync: 9 }],
@@ -186,6 +186,11 @@ test('split controls validate operation counts and distinguish class constructio
     const result = analyze(records, strict)
     assert.equal(result.probeKind, probeKind)
     assert.equal(result.requests, requests)
+    if (fields.workerClassConstructors) {
+      records[2].work.workerClassConstructors--
+      assert.throws(() => analyze(records, strict))
+      records[2].work.workerClassConstructors++
+    }
     records[2].work.workerClassAliases++
     assert.throws(() => analyze(records, strict))
   }

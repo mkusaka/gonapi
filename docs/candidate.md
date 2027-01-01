@@ -2,6 +2,25 @@
 
 ## Current engineering candidate
 
+**Qualification is open.** Class results now use a scoped JS object
+identity token instead of a Node-API External. In a [controlled
+comparison](../benchmarks/results/2027-01-02-rss/allocator.md#separating-construction-transfer-and-pending-work),
+nine synchronous alias returns per terminated Worker produced glibc used
+memory slopes of 466.95 B/Worker before and 8.57 B/Worker with the replacement
+token. The comparison used separate diagnostic builds; it is not a
+qualification of the production binary or a fix for all Worker RSS growth.
+
+The updated qualification source manifest is
+`5d100d46bd974de1a2f6d87f4895663d17990b4d897432ef85444d4517bb1a3f`.
+Recheck the full Native CI, archive rehearsal, lifecycle count profile,
+[standalone rebuild](../verification/qualification.md#prepare-a-new-standalone-candidate-without-using-the-soak-host)
+and uninterrupted 24-hour run on this new candidate. The supervisor, stress
+workload, minimum duration and 256 MiB RSS-growth limit are unchanged.
+Do **not** credit any time or binary results from the preceding candidate.
+No tag or npm publication is implied by these tests.
+
+## Previous engineering candidate (5ae6b05b)
+
 The production code and release verification workflow at
 [`5ae6b05b59f0`](https://github.com/mkusaka/gonapi/commit/5ae6b05b59f07526e68758369c176a452a1399f1b704044e03a78a9e0e90a02c)
 include the narrowly scoped Windows managed release-link reproducibility fix.

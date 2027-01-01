@@ -142,6 +142,11 @@ Methods and direct class parameters check the tag before unwrapping. A
 factory or method may also return a direct class pointer. Returning an
 existing pointer creates a new JavaScript wrapper without rerunning its
 constructor; aliases share the underlying Go instance and nonblocking lock.
+Internally, one synchronous constructor invocation receives a private, scoped
+object. Only the active transfer for that class can consume the handle, by
+strict object identity. No stack pointer is placed in a JavaScript external.
+The originating frame keeps ownership until wrapping succeeds.
+
 A nil pointer becomes `null`. The runtime retains direct class arguments and
 receivers before starting async work, so their wrappers can be disposed or
 collected while a call is in flight.

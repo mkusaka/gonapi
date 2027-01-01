@@ -231,7 +231,14 @@ async function main() {
   if (config.roundGc) assert(global.gc, 'run with node --expose-gc')
   const started = performance.now()
   emit({ event: 'header', schemaVersion: 1, diagnosticOnly: true, mode: 'bare-worker-smaps', config,
-    runtime: { node: process.version, v8: process.versions.v8, platform: process.platform, arch: process.arch },
+    runtime: { node: process.version, v8: process.versions.v8, platform: process.platform, arch: process.arch,
+      // Allowlist the relevant build switches only. Unknown is not disabled.
+      flags: Object.fromEntries(['v8_enable_pointer_compression', 'v8_enable_sandbox',
+        'v8_enable_pointer_compression_shared_cage', 'v8_enable_external_code_space',
+        'v8_enable_leaptiering'].map(k => {
+        const v = process.config.variables[k]
+        return [k, v === 0 || v === 1 || typeof v === 'boolean' ? Boolean(v) : null]
+      })) },
     idleScheduleMs, postIdleExplicitGc: false, loadedGonapi: false })
 
   await boundedRound(Math.min(2, config.workers), config.group)

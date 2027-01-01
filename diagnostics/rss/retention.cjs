@@ -287,7 +287,7 @@ async function lifecycle(addon) {
 async function exercise(config, addon, warmup) {
   const stages = {}
   const totals = { sync: 0, async: 0, workers: 0, lifecycle: 0,
-    workerSync: 0, workerAsync: 0, workerJSAsync: 0, workerClassAliases: 0, postWorkerAsync: 0 }
+    workerSync: 0, workerAsync: 0, workerJSAsync: 0, workerClassConstructors: 0, workerClassAliases: 0, postWorkerAsync: 0 }
   const mainFull = config.mode === 'main-only' || config.mode === 'full'
   const hasAsync = mainFull || config.mode === 'async-only'
   if (mainFull) {
@@ -328,8 +328,10 @@ async function exercise(config, addon, warmup) {
       case 'settled':
       case 'pending-waits': totals.workerAsync = count; break
       case 'pending-class':
+        totals.workerClassConstructors = count
         totals.workerAsync = count; totals.workerClassAliases = count; break
       case 'pending-mixed':
+        totals.workerClassConstructors = totals.workers
         totals.workerAsync = count; totals.workerClassAliases = totals.workers; break
     }
     // Exactly match the original fixture's post-termination sanity check

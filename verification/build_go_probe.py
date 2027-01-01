@@ -1,9 +1,13 @@
-"""Build an unmodified wrapper and a diagnostic Go memory or class-token variant.
+"""Build the current wrapper and its diagnostic Go runtime-memory variant.
 
 Both addons are generated once, using the current basic example and the same
 host compiler and Go build flags. This is diagnostic evidence only: neither
 output is the pinned production binary. Never load the two c-shared libraries
 into the same process, or use the instrumented one for qualification.
+
+The historical plain-vs-identity experiment is pinned to revision
+f4b04f4c6f8c8181a21d3e6e5da99adffac04f9fee46e0ff2c0943a512ac5606.
+Do not recreate or reinsert that revision's External token into a new build.
 """
 import argparse
 import os
@@ -76,50 +80,28 @@ func goProbeMemory(
     c_path.write_text(c)
 
 
-def identity_token(generated):
-    """Replace only the private class-transfer External with a JS identity token."""
-    path = generated / "binding.c"
-    c = path.read_text()
-
-    # The production dynamic table is generated before this diagnostic edit.
-    # Reflect the newly used stable Node-API symbol exactly as dynamic() does.
-    # Retain the unused external symbols so no unrelated init behavior changes.
-    if "#define napi_strict_equals api.p_napi_strict_equals" not in c:
-        anchor = "  __typeof__(&napi_create_object) p_napi_create_object;\n"
-        c = replace_once(c, anchor, anchor + "  __typeof__(&napi_strict_equals) p_napi_strict_equals;\n")
-        anchor = "  atomic_store(&loaded,2);"
-        loader = ('  if (!(api.p_napi_strict_equals=(__typeof__(api.p_napi_strict_equals))'
-                  'SYMBOL("napi_strict_equals"))) {atomic_store(&loaded,-1); return false;}\n')
-        c = replace_once(c, anchor, loader + anchor)
-        anchor = "#define napi_create_object api.p_napi_create_object\n"
-        c = replace_once(c, anchor, anchor + "#define napi_strict_equals api.p_napi_strict_equals\n")
-
-    # The owner exposes the stack transfer only during the synchronous
-    # napi_new_instance call. Preserve the previous transfer on reentry,
-    # the expected class index, and the one-shot result_handle ownership.
-    c = replace_once(c,
-                     "  size_t index;\n} class_transfer;",
-                     "  size_t index;\n  napi_value token;\n} class_transfer;")
-    c = replace_once(c,
-                     "  class_transfer transfer={f,index};\n"
-                     "  CHECK(napi_create_external(e,&transfer,NULL,NULL,&token));",
-                     "  CHECK(napi_create_object(e,&token));\n"
-                     "  class_transfer transfer={f,index,token};")
-    c = replace_once(c,
-                     "  void *token=NULL;\n"
-                     "  if(napi_get_value_external(e,arg,&token)!=napi_ok||token!=o->transferring)return false;\n"
-                     "  class_transfer *t=o->transferring;",
-                     "  class_transfer *t=o->transferring;\n"
-                     "  bool same=false;\n"
-                     "  if(napi_strict_equals(e,arg,t->token,&same)!=napi_ok||!same)return false;")
-    path.write_text(c)
+def require_identity(generated):
+    # Both post-fix variants must exercise the current production class
+    # token. Fail before building if the old native External mechanism
+    # returns or the current generated transfer cannot be recognized.
+    c = (generated / "binding.c").read_text()
+    for symbol in ("napi_create_external", "napi_get_value_external"):
+        if symbol in c:
+            raise ValueError("unexpected native External class token: " + symbol)
+    for required in (
+        "napi_create_object(e,&token)",
+        "napi_strict_equals(e,arg,t->token,&same)!=napi_ok||!same",
+        "#define napi_strict_equals api.p_napi_strict_equals",
+        "o->transferring=previous;",
+        "t->index!=index||!t->f->result_handle",
+    ):
+        if required not in c:
+            raise ValueError("current class identity transfer missing: " + required)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path, help="new output directory")
-    parser.add_argument("--identity", action="store_true",
-                        help="build plain.node and identity.node instead of the memory probe")
     args = parser.parse_args()
     out = args.out.absolute()
     if out.exists() or out.is_symlink():
@@ -145,12 +127,13 @@ def main():
             subprocess.run([*flags, "-o", str(stage / name), "."],
                            cwd=generated, env=env, check=True)
 
+        require_identity(generated)
         build("plain.node")
-        variant = "identity.node" if args.identity else "instrumented.node"
-        (identity_token if args.identity else instrument)(generated)
-        build(variant)
+        instrument(generated)
+        require_identity(generated)
+        build("instrumented.node")
         out.mkdir(mode=0o700, exist_ok=False)
-        for name in ("plain.node", variant):
+        for name in ("plain.node", "instrumented.node"):
             shutil.copyfile(stage / name, out / name)
 
 

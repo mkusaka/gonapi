@@ -24,9 +24,7 @@ unset GOGC GOMEMLIMIT GODEBUG MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMA
 mkdir -m 700 -- "$out"
 out=$(cd -- "$out" && pwd -P)
 mkdir "$out/summary"
-probe=()
-if [[ "$profile" == split* ]]; then probe=(--identity); fi
-python3 -B verification/build_go_probe.py --out "$out/binaries" "${probe[@]}"
+python3 -B verification/build_go_probe.py --out "$out/binaries"
 cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Iinternal/codegen/assets \
   diagnostics/rss/allocator.c -o "$out/allocator.node"
 {
@@ -54,7 +52,7 @@ arm() {
 # Never put both Go runtimes in the same process.
 if [[ "$profile" == split* ]]; then
   # Check both variants before spending time on the serial comparison.
-  for kind in plain identity; do
+  for kind in plain instrumented; do
     node - "$out/binaries/$kind.node" <<'JS'
 const assert = require('node:assert/strict')
 const addon = require(process.argv[2])
@@ -77,10 +75,10 @@ JS
   arm class-only plain
   arm class-alias plain 1
   arm class-alias plain 9
-  arm class-alias identity 9
+  arm class-alias instrumented 9
   arm pending-class plain
-  arm pending-class identity
-  arm pending-mixed identity
+  arm pending-class instrumented
+  arm pending-mixed instrumented
   arm pending-mixed plain
 else
   arm bare plain
