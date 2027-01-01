@@ -26,7 +26,7 @@ MUTANTS = (
     ("bounds.go", "return n * width", "return n + width", "TestCheckedSize"),
     ("ring.go", "if offset >= capacity-head", "if offset > capacity-head", "TestRingIndex"),
     ("ring.go", "return offset - (capacity - head)", "return offset - (capacity - head) + 1", "TestRingIndex"),
-    ("ring.go", "return head + offset", "return head + offset + 1", "TestRingIndex"),
+    ("ring.go", "return capacity - (capacity - head - offset)", "return capacity - (capacity - head - offset) + 1", "TestRingIndex"),
 )
 
 
