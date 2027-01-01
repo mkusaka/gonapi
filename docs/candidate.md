@@ -81,6 +81,27 @@ here is scoped to the recorded build environment, and cross-host byte identity
 is not established. A future decision to qualify that particular hosted
 archive byte-for-byte would require its own uninterrupted run.
 
+### Continuous-run observation (not a qualification result)
+
+After 588 rounds (3,312.154 seconds), the current process had processed
+588 million sync calls, 58.8 million Promise results and 58,800 Worker
+terminations. The sampled peak RSS growth was 81.72265625 MiB, below the
+256 MiB guard, but the block medians (successive 100-round blocks, with an
+88-round partial block) were 43.74, 49.38, 55.59, 59.70, 65.23 and 70.63
+MiB. Median main-isolate JS heap used rose only from 7.341 to 7.433 MiB;
+external memory stayed about 3.911 MiB. This trend needs investigation if
+it continues; it is neither a leak attribution nor a passing soak. The
+source review found matching release paths for the dispatcher, jobs,
+Promise references, TSFN owner, class handles and native frames. Keep the
+running process and thresholds unchanged. If the test fails or is
+interrupted, run isolated fresh-process controls for Promise-only traffic,
+plain JS Worker churn, addon load without work, synchronous calls, pending
+waits and pending class calls. Compare native allocation/finalization counts,
+Go heap/goroutine/stack metrics, V8 metrics and aggregate allocator and
+anonymous RSS measurements. Only change the implementation after attributing
+the growth; keep the original failure or interruption and requalify any
+modified candidate. Do not substitute a relaxed budget or combined durations.
+
 ## First expanded candidate (superseded)
 
 The expanded implementation is at commit
