@@ -114,6 +114,27 @@ The measurement alone cannot identify which workload or allocator owns the
 retained memory. The current run still provides no duration credit until
 it has passed, including successful exit and input checks.
 
+### Independent rebuild and Worker controls (not a duration result)
+
+Two further Linux x64 checkouts of the same `5ae6b05b` revision built the
+basic package independently with Go 1.27.5 and Zig 0.14.1, separate Go build
+and Zig caches and the build cache disabled in gonapi. Their entire `dist`
+directories matched. Each passed all eight basic Node 24.24.0 tests, including
+offline installation. The [new pair's pins](../verification/candidates/5ae6b05b-linux-x64-cf8685f1.json)
+are distinct from the [earlier local pair's pins](../verification/candidates/5ae6b05b-linux-x64.json).
+Against the verified hosted rehearsal binary above, each new ELF differs
+in 79 of 1,854,688 bytes, all inside `.note.go.buildid`. The source manifest
+and supervisor are unchanged. Only use a pin set with its matching attempt;
+a new attempt starts at zero. Nothing here establishes the other host's status.
+
+The [Worker controls](../diagnostics/rss/README.md) separate parent-only
+loading, per-Worker loading and pending addon work from plain JS churn on
+one runner, repeating in reverse order. The [ownership probe](../verification/native-lifecycle.md)
+uses a separate, instrumented host build: all five measured resource counts
+returned to baseline after each of 256 Worker terminations with nine pending
+Promises per Worker. This is not a count of retained bytes, a finding about
+other allocators, or evidence that the original 24-hour run has passed.
+
 ## First expanded candidate (superseded)
 
 The expanded implementation is at commit

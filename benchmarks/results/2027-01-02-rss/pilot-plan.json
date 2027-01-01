@@ -1,0 +1,31 @@
+{
+  "diagnosticOnly": true,
+  "node": "v24.24.0",
+  "platform": "linux",
+  "arch": "x64",
+  "profile": "pilot",
+  "config": {
+    "rounds": 25,
+    "workers": 8,
+    "discard": 5
+  },
+  "order": [
+    [
+      "bare",
+      "parent-load",
+      "require-only",
+      "pending-mixed"
+    ],
+    [
+      "pending-mixed",
+      "require-only",
+      "parent-load",
+      "bare"
+    ]
+  ],
+  "gomaxprocs": 2,
+  "nodeOptionsCleared": true,
+  "addonSha256": "b70d4b91c8b68a9d77da9c2bbe9c3c37522471f99306b3486932e66315a5c5ee",
+  "driverSha256": "a3ffa5e4bb0a6f0d9625d142bd795c94cbf8a9c877c387e2167de0639442efa7",
+  "harnessSha256": "31c455111f1c0c20689dbfd3992e171728de469980a32386c690f49523eb0f13"
+}

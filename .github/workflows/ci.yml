@@ -124,6 +124,9 @@ jobs:
         run: |
           go run ./cmd/gonapi pack -source ./examples/basic -out ./npm
           node tests/platform.cjs
+      - name: Check native ownership before and after forced Worker termination
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        run: python3 -B verification/lifecycle_probe.py --workers 12
       - name: Worker teardown and memory smoke test
         if: matrix.node == 24
         run: node --expose-gc verification/stress.cjs

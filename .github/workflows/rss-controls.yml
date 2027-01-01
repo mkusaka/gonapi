@@ -1,0 +1,77 @@
+name: Paired Worker RSS controls
+
+# Diagnostic only: no scheduled job, release outputs or duration credit.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'diagnostics/rss/*.cjs'
+      - '.github/workflows/rss-controls.yml'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Workload per process (full: 40,000 measured Workers)"
+        type: choice
+        required: true
+        default: full
+        options: [smoke, pilot, full]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paired-rss-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ (inputs.profile == 'full' || contains(github.event.head_commit.message, '[paired-rss:full]')) && 355 || 60 }}
+    env:
+      GOMAXPROCS: '2'
+      GOTOOLCHAIN: local
+      GOFLAGS: -trimpath
+      PROFILE: ${{ inputs.profile || (contains(github.event.head_commit.message, '[paired-rss:full]') && 'full' || 'smoke') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Build the actual basic addon from this checkout before measuring
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset GONAPI_ZIG
+          go build -trimpath -o "$RUNNER_TEMP/gonapi" ./cmd/gonapi
+          "$RUNNER_TEMP/gonapi" toolchain install
+          "$RUNNER_TEMP/gonapi" build -compiler zig -offline -cache=false -source examples/basic -out dist
+          mkdir .gonapi-rss-public
+          git rev-parse HEAD > .gonapi-rss-public/revision.txt
+          go env GOVERSION > .gonapi-rss-public/go-version.txt
+          getconf GNU_LIBC_VERSION > .gonapi-rss-public/libc-version.txt
+          sed -n 's/^const ZigVersion = "\([0-9.]*\)"$/\1/p' internal/toolchain/toolchain.go > .gonapi-rss-public/managed-zig-version.txt
+          test -s .gonapi-rss-public/managed-zig-version.txt
+      - run: node --test diagnostics/rss/compare.test.cjs
+      - name: Measure all eight fresh processes serially on this runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset GOGC GOMEMLIMIT GODEBUG MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMAP_THRESHOLD_ GLIBC_TUNABLES NODE_OPTIONS
+          node diagnostics/rss/compare.cjs --addon dist/addon.node --out "$RUNNER_TEMP/paired-rss" --profile "$PROFILE"
+          cp "$RUNNER_TEMP/paired-rss/"{plan,summary}.json .gonapi-rss-public/
+          # Digests identify the observed raw samples. Do not publish raw stdout.
+          (cd "$RUNNER_TEMP/paired-rss" && sha256sum ./*.jsonl) > .gonapi-rss-public/transcript-sha256.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paired-rss-${{ env.PROFILE }}
+          path: .gonapi-rss-public/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
