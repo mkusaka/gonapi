@@ -14,14 +14,15 @@ made the [patched diagnostic](https://github.com/mkusaka/gonapi/actions/runs/531
 pass byte-identical default-versus-cold and independent cold/cold native
 archive comparisons. Go module metadata and the Node-API registration entry
 remain intact. Debug and other target builds retain their prior linker flags.
-The actual Windows host must still execute the exact transferred archive.
+Both actual Windows destinations executed the exact transferred archive
+successfully in the final rehearsal.
 See [design](design.md#repeated-cross-build-measurements).
 
 | Gate | Evidence | Status |
 | --- | --- | --- |
-| Native CI | [Run 53114492525](https://github.com/mkusaka/gonapi/actions/runs/53114492525) | Awaiting final revision matrix |
+| Native CI | [Run 53114492525](https://github.com/mkusaka/gonapi/actions/runs/53114492525) | Passed all 11 jobs |
 | Lifecycle count profile | [Run 53114492629](https://github.com/mkusaka/gonapi/actions/runs/53114492629) | Passed |
-| Archive reproduction and actual destination consumers | [Run 53114492555](https://github.com/mkusaka/gonapi/actions/runs/53114492555) | Awaiting full final rehearsal |
+| Archive reproduction and actual destination consumers | [Run 53114492555](https://github.com/mkusaka/gonapi/actions/runs/53114492555) | Passed all 13 jobs |
 | Continuous qualification | [Supervisor](../verification/qualification.md) | Restarted 2027-01-01 08:43:35 UTC on exact new candidate; still open |
 | Publication | No tag, GitHub release or npm upload | Deferred |
 
@@ -46,6 +47,17 @@ The native binary is unchanged, but the source manifest changed; therefore
 the 24-hour supervisor was restarted with `GOMAXPROCS=2` for the new revision.
 Only the new uninterrupted process and its successful final result can close
 the duration gate.
+
+All three hosted workflows finished successfully at this exact revision.
+Native CI and the transferred archive rehearsal each covered Linux x64
+(Node 22, 24, 26), Linux arm64 (22, 24), macOS arm64 (22, 24), and Windows
+x64 (22, 24). The rehearsal additionally passed independent cold-cache
+archive comparisons of the managed Zig lane, the Apple system SDK lane
+and all four CLI targets, plus the archive assembly job. The nine destination
+jobs checked the archived native packages and CLI revision before installation
+and runtime tests. Final `pinact run -u` and `actionlint` both succeeded
+without changing the workflows. These results close the hosted and archive
+gates; they do not close the continuous qualification gate.
 
 ## First expanded candidate (superseded)
 
