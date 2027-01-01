@@ -1,10 +1,93 @@
-# Native preview candidate review
+# Native release-candidate review
+
+## Current engineering candidate
+
+The expanded implementation is at commit
+[`272df4bc9d29`](https://github.com/mkusaka/gonapi/commit/272df4bc9d2976d47bc3995e47f188b9b341da893dc2f0a25fd654f3b20e374c).
+This review is for the code and workflows at that revision. Later documentation
+updates only record evidence and do not change the qualification inputs.
+Tags, GitHub releases and npm publication are deferred. The test package
+version does not imply a stable release.
+
+The [hardening plan](hardening.md) explains the expanded user-facing changes,
+review decisions, and acceptance criteria. The [compatibility](compatibility.md),
+[developer workflow](ux.md) and [packaging](packaging.md) documents cover
+migration, existing Go asset reuse and the multi-host Apple SDK boundary.
+
+| Gate | Evidence | Status |
+| --- | --- | --- |
+| Native CI | [Run 53111265105](https://github.com/mkusaka/gonapi/actions/runs/53111265105) | Awaiting exact-candidate full matrix |
+| Lifecycle count profile | [Run 53111265149](https://github.com/mkusaka/gonapi/actions/runs/53111265149) | Passed (10 million sync, one million Promise results, 1,000 Worker terminations) |
+| Independent archive and destination rehearsal | [Run 53111265087](https://github.com/mkusaka/gonapi/actions/runs/53111265087) | Awaiting exact-candidate build and consumer results |
+| Continuous qualification | [Supervisor](../verification/qualification.md) | Started 2027-01-01 08:14:22 UTC; open until successful 24-hour exit and transcript validation |
+| Publication | No tag, release or npm upload | Deferred |
+
+The hosted lifecycle count run took 20.965 s, with peak RSS growth of
+42.6796875 MiB against the 256 MiB budget. Its original count transcript
+SHA-256 was `04507d45ffb98a7c402fc81c350cbfca0588da60c5e662d7257caeeee89d91f2`.
+Passing this profile does not satisfy the continuous-duration requirement.
+The preceding proof-refinement revision
+[`3b0e2bba`](https://github.com/mkusaka/gonapi/commit/3b0e2bbac276251053c5e2fb8295761055690c50baeefd60546296834b81128b)
+passed Gobra with no errors, including the new stream ring index. The candidate
+must repeat the proof and all other CI jobs.
+
+### Exact qualification inputs
+
+All 72 files covered by the qualification source manifest were independently
+read from the exact GitHub commit and compared byte for byte to the exported
+sources. Go 1.27.5, Node 24.24.0 and a managed Zig 0.14.1 Linux x64 release
+build were selected, without native artifact reuse.
+
+| Item | SHA-256 |
+| --- | --- |
+| Source manifest | `d3eb2e224933838c210221fa8399ac4277f04d21097d9c2e4d4ad32649f54387` |
+| Primary Linux x64 basic addon | `cadb870c5d69e4fee90119a45939c1b8d5d62ba8eeda08f950304ffbd970536c` |
+| Independent basic addon, build 1 and build 2 | `cadb870c5d69e4fee90119a45939c1b8d5d62ba8eeda08f950304ffbd970536c` |
+| Primary package manifest | `35e362bea7827619d938f70df3181e6eac7aae8ef8637d5a8ac20bac964cf525` |
+| Supervisor | `8b7dbae86d34e9ba0a1b1463fdce6d9715fc2b1166cdff3832407ff25c77631f` |
+
+Two independent source trees with their own cold Go and Zig global caches
+produced byte-identical natives matching the primary export. Both had the
+same verified source manifest and passed package allowlist and basic Node
+execution checks. The primary also passed the count profile in 79.290 s with
+40.44140625 MiB peak sampled RSS growth. Its count transcript digest was
+`d9f58fc49032674f4307275ea90eaf05978ae956a923d50a906e6600a07411d4`.
+
+The continuous supervisor is running with `GOMAXPROCS=2` on the matching
+primary binary. The execution host is not a guaranteed dedicated persistent
+runner. Loss of its process or evidence is not a successful qualification.
+The original qualification record must attest to the matching binary, single
+process lifetime and the normal successful exit. No partial run can be
+combined with another attempt.
+
+### Performance observations
+
+The [matched five-run comparison](../benchmarks/results/2027-01-01/README.md)
+uses the exact pre-rehearsal core revision, with recorded binary hashes and
+raw samples. Its interleaved and isolated process methods show why the result
+cannot honestly be summarized as universal superiority over napi-go or
+napi-rs. Record conversion favors gonapi consistently over napi-go; Rust
+remains faster in many scalar calls and has a smaller native binary. Owned
+Buffer and large transform results vary by process mode. Prior optimization
+experiments and rejected designs are retained in the
+[benchmark notes](../benchmarks/README.md).
+
+The managed Darwin cross compiler can build the simple basic fixture but
+cannot link every ordinary Go dependency graph against its bundled SDK
+stubs. The revised rehearsal builds the advanced fixture with Apple's
+system SDK on macOS and combines independently checked archives. The actual
+transferred-package destination matrix, not binary headers alone, is the
+acceptance criterion. No resolver stub or silent DNS behavior change is used.
+
+---
+
+## Historical native preview candidate review
 
 Reviewed [41353bcc](https://github.com/mkusaka/gonapi/commit/41353bcc03f4f18c153d7d6b372f235c55969be53c2c8d60ec199b4fbccb09a9).
 This review covers engineering readiness. Tagging, uploads and npm publication
 are deferred. The example package version is a test input.
 
-## User-visible changes
+### User-visible changes
 
 The [generated callback](wrapper.md) keeps property reads and checks on
 the Node thread. A synchronous owned byte argument followed only by numeric or Boolean parameters can now
@@ -21,7 +104,7 @@ notes](compatibility.md) for error handling, Promise behavior and archive
 allowlists. Consumers should use the matching loader and native package.
 If a candidate fails, restore both packages from the last verified lockfile.
 
-## Build and test inputs
+### Build and test inputs
 
 Local builds used Go 1.27.5 on Linux x64, with Zig 0.14.1 for the managed
 cross-builds. The source snapshot fixes the [module](../go.mod) and
@@ -48,7 +131,7 @@ scheduler. The [workload job](https://github.com/mkusaka/gonapi/actions/runs/528
 passed 10 million synchronous calls, one million promises and 1,000
 Worker terminations in 20.662 seconds. Peak sampled RSS growth was 44.05 MiB.
 
-## Native build comparison
+### Native build comparison
 
 Independent Linux x64 builds of the basic example matched at SHA-256
 `27337bdaacebc31aa28f9ff73f4719fd52a5a4695b561a2ec5e7037ef5a41748`.
@@ -58,7 +141,7 @@ The [linker experiment](design.md#repeated-cross-build-measurements) explains
 why this depends on the build mode. These comparisons do not establish
 byte identity across different compiler versions or for arbitrary packages.
 
-## CLI reproducibility rehearsal
+### CLI reproducibility rehearsal
 
 All four CLI executable pairs matched byte for byte. The input files matched
 the reviewed export of [`41353bc`](https://github.com/mkusaka/gonapi/commit/41353bcc03f4f18c153d7d6b372f235c55969be53c2c8d60ec199b4fbccb09a9).
@@ -71,7 +154,7 @@ The table identifies development builds before release signing. No binary was up
 | macOS arm64 | 9,468,082 | `6a67201ed63f2e23c3eb121bfc6f9daec465141b55026c264346be4a2dba3872` |
 | Windows amd64 | 10,325,504 | `0b784964e1bb44f80058e8f927597ade271fbf0898a05eacf6be0c957ce778b9` |
 
-### Method
+#### Method
 
 Two isolated source copies on one Linux amd64 host used Go 1.27.5,
 separate Go build caches and the same offline module cache. The two caches
@@ -101,7 +184,7 @@ go version -m -json "$output"
 sha256sum "$output"
 ```
 
-### Checks and limits
+#### Checks and limits
 
 Each pair passed `cmp`. The executable formats, Go architecture settings,
 dependency version and module checksum matched the intended builds. Build
@@ -122,7 +205,7 @@ Go runtime and go-toml v2 notices together. The CLI links go-toml v2 and
 its module contains a separate MIT license. Keep the CLI notice inventory
 separate from the application's package notices.
 
-## Continuous test
+### Continuous test
 
 The [supervisor](../verification/qualification.md) used Node 24.24.0 on
 Linux x64. The first attempt on this revision completed 36 rounds in

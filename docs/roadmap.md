@@ -14,8 +14,8 @@ requirements. A managed compiler handles the common cross-build path.
 | P4 · Tooling | Scaffolding, configuration, diagnostics, source generation, build, watch, tests, toolchain manager and packaging | Six local CLI and example scenarios passed, including a fresh project with spaces in the name and protection for edited output. |
 | P5 · Lifecycle | Per-environment dispatch, bounded queues, class handles, cancellation and cleanup | Basic and advanced suites passed eight and eleven tests respectively on Node 24 Linux x64. Capacity test covers rejection at 4,096 outstanding calls and recovery. |
 | P6 · Distribution | Single package and per-platform npm packages with typed ESM and CJS consumers | All four target hosts passed offline installation and runtime verification. P6 complete on revision `e6e5821`. |
-| P7 · Hardening | Property tests, fuzzing, mutation testing, Gobra, workload and memory checks | The full count profile passed on Linux x64. Continuous 24-hour qualification is outstanding. See [verification](../verification/README.md). |
-| P8 · Stable release | Compatibility policy, release rehearsal, issue handling and upgrade guidance | [Release review](release.md) requires a passing matrix, continuous soak evidence, two independent builds, and approval for distribution. No public release is implied by a commit. |
+| P7 · Hardening | Expanded typed API, Go asset reuse, class/callback/stream lifetime, queue controls, build cache, property/fuzz/mutation/Gobra checks and measured three-way optimization | Full count profile passes on the expanded candidate. Continuous 24-hour qualification and exact-revision CI remain required. See [verification](../verification/README.md). |
+| P8 · Release preparation | Compatibility policy, independent CLI and native archive builds, multi-host SDK packaging, actual destination consumer matrix and upgrade guidance | [Release review](release.md) requires passing CI, continuous soak and reproducibility evidence. Publication itself has been explicitly deferred; no public release is implied by a commit. |
 
 The [current candidate review](candidate.md) tracks the newer matrix, build digests, benchmark comparisons and remaining qualification work.
 The [production-readiness plan](hardening.md) tracks the expanded P7/P8 work.
@@ -34,10 +34,14 @@ and native results. See [Native CI](https://github.com/mkusaka/gonapi/actions/ru
 | macOS arm64 | Node 24 passed in CI. |
 | Windows x64 | Node 24 passed in CI. |
 
-The managed Zig build produced all four Node-API modules. Header, target
+Historical managed Zig builds of the basic fixture produced all four Node-API modules. Header, target
 architecture, package name, platform metadata and entry point name checks
 passed. The Linux x64 Zig module also executed in Node.js locally. These
 checks complement host CI. They do not qualify Windows or macOS by themselves.
+The expanded advanced fixture requires the Apple system SDK for its Darwin
+link. Its [multi-host distribution](packaging.md#multi-host-packaging-when-the-macos-sdk-is-required)
+must independently qualify archives produced on Linux/Windows and macOS
+build lanes at their actual destination hosts.
 
 The same Linux x64 add-on passed offline installation as both an unscoped
 package and a scoped prerelease. Removing the optional dependency or the
