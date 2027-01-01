@@ -220,3 +220,45 @@ For 1 MiB the median application times from three runs were 1.577 ms,
 0.462 ms and 0.188 ms. Both Go benchmark variants now share the optimized
 standard-library operation. This gain concerns the application's algorithm,
 in addition to the separately measured binding costs.
+
+## Scalar and string experiments
+
+A dedicated frame-free ABI for synchronous floating-point functions was
+prototyped with the same error boundary and real C-to-Go entry. Five
+paired-process measurements did not show a repeatable gain. The no-op
+median was 208 ns with the original frame and 234 ns with the scalar
+prototype. Addition was 187 ns and 184 ns respectively. Retain one
+generated frame convention instead of adding a second micro-ABI.
+
+A separate lossless string-identity prototype reused the original JS
+handle even for short inputs. The 16-byte median fell from 281 ns to
+222 ns across five paired processes, with every paired median lower.
+The 128-byte and 1 KiB results were inconsistent. Use short reuse only
+when the returned Go string has the same backing pointer and length and
+does not contain U+FFFD. Keep the existing large-input direct path, and
+test named string types and unmatched UTF-16 surrogates.
+
+## Async, startup and build measurements
+
+The same host ran separate processes for immediately resolved asynchronous
+arithmetic. Medians per call for concurrency 1 and 64 were 29,972 and
+3,510 ns for gonapi and 44,956 and 7,023 ns for napi-rs. Event-loop latency
+varied. These runs use different Go and Tokio schedulers, check equal
+results and are not a full async application comparison.
+
+Nine subprocess samples for each add-on measured load plus a first call.
+The medians were 6.76 ms gonapi, 5.79 ms napi-go, and 3.48 ms napi-rs.
+Resident-memory growth after load, first call and JS GC was 2,854,912,
+4,427,776 and 1,380,352 bytes. The release-mode binary sizes were 1,648,016,
+2,718,224 and 1,180,712 bytes. These measurements predate the later
+application and runtime changes; they include the Go loader for gonapi and
+direct binary loading for the baselines.
+
+Run `node benchmarks/build-time.cjs` with the needed dependencies already
+available. It builds the CLI once outside the measured interval and uses
+independent temporary compilation caches. The fresh/unchanged build times
+on the shared host were 21.275/1.346 s for gonapi, 18.069/0.138 s for
+napi-go and 30.630/0.043 s for napi-rs. Downloads were excluded. The
+warm-build gap motivates investigating conservative artifact reuse keyed
+to the actual Go build inputs. An unverified cached binary must never
+count as an independent release build.
