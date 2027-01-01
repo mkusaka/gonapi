@@ -126,3 +126,42 @@ identify the current incomplete group). Medians and least-squares slopes
 are reported per 100 rounds and per measured hour. They are descriptive,
 not extrapolated pass/fail predictions. Only the completed qualification and
 independent observer checks can evaluate the full-day records.
+
+### Prepare a new standalone candidate without using the soak host
+
+Use the **Qualification candidate rebuild** workflow on the exact intended
+revision. It may be explicitly dispatched, or run for a main push whose
+head commit message contains `[qualification-rebuild]`. This is not a
+duration test. Two distinct source exports with independent Go, module and
+Zig build caches are built one after the other on a disposable Linux runner.
+Both use the same managed compiler path and verify its hash: Go includes the
+CC command itself in its cgo action key even with `-trimpath`. This matches
+the scope of the existing archive rehearsal. Both builds must pass the
+ordinary Node consumer tests including
+offline npm pack/install, match the ten-file npm allowlist plus the standalone local output receipt,
+and produce byte-identical package manifests. The trusted checkout and both
+copies must agree on the qualification source manifest.
+
+Only the successful workflow stages the artifact
+`qualification-rebuild-<full SHA>` (retained for three days), containing:
+
+- `dist/`: the matching, independently built standalone package
+- `dist-sha256.txt`: hashes of all eleven dist files, including the verified
+  path-free `.gonapi-output` receipt (not packed in npm)
+- `candidate-pins.json`: the exact pin schema used by the supervisor checks
+- `build-evidence.json`: fixed toolchain/target labels, revision and
+  independent build count and both arm receipts; marked qualification not run
+
+Confirm the artifact came from the successful candidate workflow and its
+head SHA, then run `sha256sum -c dist-sha256.txt` from the unpacked artifact.
+Independently verify the source digest on a trusted checkout of that same
+revision, and compare the native, package, supervisor and checker identities
+rather than accepting untrusted copied metadata. Retain the build evidence
+as a separate record: matching two builds on one hosted environment does
+not establish byte identity with a previous or local build.
+
+Transfer only once the intended candidate is selected. Do not overwrite a
+running attempt's dist, repository or pins. After any previous run is
+finished or deliberately ended with its records retained, prepare a new
+source tree and output directory, verify the transferred package on that
+host, and perform the ordinary continuous qualification from zero.

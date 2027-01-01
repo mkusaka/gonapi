@@ -1,0 +1,106 @@
+{
+  "diagnosticOnly": true,
+  "profile": "full",
+  "runs": [
+    {
+      "pass": 1,
+      "controls": [
+        {
+          "name": "bare",
+          "workers": 40000,
+          "elapsedMs": 577627,
+          "peakGrowthMiB": 60.82421875,
+          "finalGrowthMiB": 60.82421875,
+          "rssBytesPerWorker": 440.1837245658285,
+          "heapBytesPerWorker": 1.3574484872054142,
+          "anonymousBytesPerWorker": 438.7330781897577
+        },
+        {
+          "name": "parent-load",
+          "workers": 40000,
+          "elapsedMs": 576184,
+          "peakGrowthMiB": 60.921875,
+          "finalGrowthMiB": 60.81640625,
+          "rssBytesPerWorker": 461.6603379504215,
+          "heapBytesPerWorker": 1.9410396471071862,
+          "anonymousBytesPerWorker": 461.66855734841505
+        },
+        {
+          "name": "require-only",
+          "workers": 40000,
+          "elapsedMs": 585536,
+          "peakGrowthMiB": 63.30078125,
+          "finalGrowthMiB": 62.21484375,
+          "rssBytesPerWorker": 428.7170818164646,
+          "heapBytesPerWorker": 1.0858364915165721,
+          "anonymousBytesPerWorker": 428.8943313592374
+        },
+        {
+          "name": "pending-mixed",
+          "workers": 40000,
+          "elapsedMs": 589932,
+          "peakGrowthMiB": 69.5546875,
+          "finalGrowthMiB": 69.21875,
+          "rssBytesPerWorker": 568.3315576750853,
+          "heapBytesPerWorker": 1.9284403071145249,
+          "anonymousBytesPerWorker": 567.2493369392993
+        }
+      ],
+      "incrementalRssBytesPerWorker": {
+        "parent-load minus bare": 21.47661338459295,
+        "require-only minus parent-load": -32.94325613395688,
+        "pending-mixed minus require-only": 139.61447585862066
+      }
+    },
+    {
+      "pass": 2,
+      "controls": [
+        {
+          "name": "pending-mixed",
+          "workers": 40000,
+          "elapsedMs": 594403,
+          "peakGrowthMiB": 67.7109375,
+          "finalGrowthMiB": 67.7109375,
+          "rssBytesPerWorker": 494.7867237280415,
+          "heapBytesPerWorker": 2.062434098156646,
+          "anonymousBytesPerWorker": 496.53518902210027
+        },
+        {
+          "name": "require-only",
+          "workers": 40000,
+          "elapsedMs": 594199,
+          "peakGrowthMiB": 64.59375,
+          "finalGrowthMiB": 64.26171875,
+          "rssBytesPerWorker": 446.4448578139756,
+          "heapBytesPerWorker": 1.1850122779142038,
+          "anonymousBytesPerWorker": 446.1607925065834
+        },
+        {
+          "name": "parent-load",
+          "workers": 40000,
+          "elapsedMs": 582490,
+          "peakGrowthMiB": 61.5546875,
+          "finalGrowthMiB": 61.546875,
+          "rssBytesPerWorker": 452.15265172279686,
+          "heapBytesPerWorker": 1.3623406304514494,
+          "anonymousBytesPerWorker": 452.0711313147923
+        },
+        {
+          "name": "bare",
+          "workers": 40000,
+          "elapsedMs": 573856,
+          "peakGrowthMiB": 60.8828125,
+          "finalGrowthMiB": 60.59765625,
+          "rssBytesPerWorker": 440.2605208680096,
+          "heapBytesPerWorker": 0.9137269702996668,
+          "anonymousBytesPerWorker": 440.03798726652536
+        }
+      ],
+      "incrementalRssBytesPerWorker": {
+        "parent-load minus bare": 11.89213085478724,
+        "require-only minus parent-load": -5.707793908821259,
+        "pending-mixed minus require-only": 48.34186591406592
+      }
+    }
+  ]
+}

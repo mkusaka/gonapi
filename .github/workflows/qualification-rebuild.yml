@@ -1,0 +1,44 @@
+name: Qualification candidate rebuild
+
+# Diagnostic artifact only. This workflow does not award any 24-hour credit.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qualification-rebuild-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[qualification-rebuild]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Check rebuild evidence helper
+        run: python3 -B verification/test_rebuild_candidate.py
+      - name: Independently rebuild and test the exact standalone candidate
+        shell: bash
+        run: bash verification/rebuild_qualification.sh "$RUNNER_TEMP/gonapi-qualification-rebuild"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-rebuild-${{ github.sha }}
+          path: ${{ runner.temp }}/gonapi-qualification-rebuild/candidate/
+          include-hidden-files: true # only the validated .gonapi-output receipt
+          if-no-files-found: error
+          retention-days: 3

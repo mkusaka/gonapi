@@ -1,5 +1,9 @@
 # Worker RSS observations (diagnostic only)
 
+Follow-ups: [paired, same-host measurements](paired/README.md) and
+[allocator controls](allocator.md). These reports never count toward a
+continuous qualification.
+
 [Hosted run 53138455144](https://github.com/mkusaka/gonapi/actions/runs/53138455144)
 tested candidate `5ae6b05b`, driver `7ed421a4`, on four **separate** Linux x64
 runners (Node 24.24.0, Go 1.27.5, Zig 0.14.1, glibc 2.39, GOMAXPROCS=2).

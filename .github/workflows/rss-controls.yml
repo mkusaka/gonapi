@@ -12,6 +12,10 @@ on:
       - '.github/workflows/rss-controls.yml'
   workflow_dispatch:
     inputs:
+      bare_pages:
+        description: "Also measure bare Workers in a separate no-addon Linux job"
+        type: boolean
+        default: false
       profile:
         description: "Workload per process (full: 40,000 measured Workers)"
         type: choice
@@ -93,3 +97,35 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
+
+  bare-pages:
+    # No Go, addon, profiler, runner reuse or shared qualification output.
+    if: contains(github.event.head_commit.message, '[worker-pages]') || inputs.bare_pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Measure anonymous Worker pages and unforced idle decay
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset LD_PRELOAD NODE_OPTIONS NODE_PATH GLIBC_TUNABLES MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMAP_THRESHOLD_
+          node --test diagnostics/rss/worker-smaps.test.cjs
+          mkdir "$RUNNER_TEMP/worker-pages"
+          git rev-parse HEAD > "$RUNNER_TEMP/worker-pages/revision.txt"
+          getconf GNU_LIBC_VERSION > "$RUNNER_TEMP/worker-pages/libc-version.txt"
+          node --expose-gc diagnostics/rss/worker-smaps.cjs \
+            --rounds 400 --workers 100 --group 4 --sample-every 10 > "$RUNNER_TEMP/worker-pages/aggregates.jsonl"
+          (cd "$RUNNER_TEMP/worker-pages" && sha256sum aggregates.jsonl > sha256.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bare-worker-pages
+          path: ${{ runner.temp }}/worker-pages/
+          if-no-files-found: error
+          retention-days: 7

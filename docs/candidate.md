@@ -151,6 +151,21 @@ returned to baseline after each of 256 Worker terminations with nine pending
 Promises per Worker. This is not a count of retained bytes, a finding about
 other allocators, or evidence that the original 24-hour run has passed.
 
+The [same-runner 320,000-Worker follow-up](../benchmarks/results/2027-01-02-rss/paired/README.md)
+and [allocator controls](../benchmarks/results/2027-01-02-rss/allocator.md)
+separate common Worker RSS growth from the extra cost of pending class
+work. No diagnostic process contributes duration credit.
+
+Two later rehearsals at [bc543505](https://github.com/mkusaka/gonapi/actions/runs/53206594502)
+and [67bd4c66](https://github.com/mkusaka/gonapi/actions/runs/53210819560)
+passed all 13 jobs each without changing this candidate's qualified inputs.
+The candidate-addons artifacts (18428806166 and 18431366696) were independently
+downloaded and their ZIP SHA-256 digests checked against GitHub. All 10 npm
+archives and both archive manifests matched byte-for-byte between them. Only
+the revision fields of the build record differed. Both Linux x64 basic
+packages contained the same hosted binary shown above, not the other host's
+standalone binary.
+
 ## First expanded candidate (superseded)
 
 The expanded implementation is at commit

@@ -1,0 +1,18 @@
+{
+  "runId": 53206594512,
+  "jobId": 164765626281,
+  "attempt": 1,
+  "revision": "bc5435051b127a4a0d79b52de353e3a066f5b209440ca3ce1d6db93d033b4dda",
+  "runStartUtc": "2027-01-01T22:04:47Z",
+  "runLastUpdateUtc": "2027-01-01T23:25:32Z",
+  "conclusion": "success",
+  "artifact": {
+    "id": 18432710286,
+    "name": "paired-rss-full",
+    "sizeBytes": 2514,
+    "createdUtc": "2027-01-01T23:25:27Z",
+    "expiresUtc": "2027-01-15T23:25:26Z",
+    "sha256": "5270c220d658c078bdc25f88760ff7466a75108bc751e4357367eee58b956469",
+    "downloadDigestMatched": true
+  }
+}
