@@ -59,6 +59,28 @@ and runtime tests. Final `pinact run -u` and `actionlint` both succeeded
 without changing the workflows. These results close the hosted and archive
 gates; they do not close the continuous qualification gate.
 
+The exact final quality job reported 1,814,264 fuzz executions across seven
+targets, all 17 selected Go mutants and six selected C mutants killed, and
+passing Go vet/race tests and C arena property tests under ASan/UBSan. The
+Gobra job checked 15 postconditions with overflow checking and reported zero
+errors. Its scope is ASCII identifier classification, bounded allocation
+arithmetic, aligned arena advancement and modular stream ring indexing, not
+the entire C/Go/Node runtime or concurrent cleanup.
+
+The rehearsal's verified Linux x64 basic archive contained a native binary
+with SHA-256
+`b70d4b91c8b68a9d77da9c2bbe9c3c37522471f99306b3486932e66315a5c5ee`.
+The artifact ZIP, archive manifest and extracted binary digests were checked.
+The two independent CI builds matched each other, and both independent local
+builds matched the local qualification binary. The CI and local ELF binaries
+are exactly 1,854,688 bytes each; all 79 differing bytes are confined to the
+optional `.note.go.buildid` metadata section. Every other byte matches. Thus
+the exact-source qualification uses a locally independently reproduced
+release-mode binary, not the byte-identical hosted archive. Reproducibility
+here is scoped to the recorded build environment, and cross-host byte identity
+is not established. A future decision to qualify that particular hosted
+archive byte-for-byte would require its own uninterrupted run.
+
 ## First expanded candidate (superseded)
 
 The expanded implementation is at commit
