@@ -90,3 +90,19 @@ Windows x64 DLL digest with Zig 0.14.1. A separate control verified that
 the old flags produced different digests on fresh links. The test compares
 unmodified files. The result applies to these inputs and toolchain versions,
 not arbitrary native dependencies or other linkers.
+
+A later independent cold-cache reproduction exposed a residual Windows
+variation: two 1,605,120-byte PE files differed in 86 bytes, exclusively
+the Go link build ID in the text section, the COFF timestamp and the
+reproducible PE debug-directory timestamp. All application sections
+outside the build ID had identical digests. The PE linker computes its
+reproducibility marker from its inputs, so a varying Go link ID also
+changes that marker. The managed Windows release path now combines
+`-buildid=` with the existing strip-all and Brepro flags. Relinking two
+independently prepared Windows caches with this combination produced
+byte-identical native binaries and npm archives, retained the
+Node-API registration export and PE reproducibility marker, and removed
+the variable Go link ID and debug sections. The ordinary Go module build
+metadata remains available. Clean-cache archive comparisons and actual
+Windows runtime tests remain required for the final release revision.
+Other targets, system compilers and debug builds are unchanged.

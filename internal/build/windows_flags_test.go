@@ -4,7 +4,7 @@ import "testing"
 
 func TestReleaseFlags(t *testing.T) {
 	const base = "-ldflags=-s -w"
-	const reproducible = base + " -extldflags=-Wl,--strip-all,-Brepro"
+	const reproducible = base + " -buildid= -extldflags=-Wl,--strip-all,-Brepro"
 	managed := []string{`CC="zig" cc -target x86_64-windows-gnu`}
 	for _, test := range []struct {
 		target string

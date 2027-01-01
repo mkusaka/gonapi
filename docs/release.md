@@ -93,9 +93,10 @@ builds and an explicit compiler and platform matrix.
 
 The rehearsal uses a prerelease label. Its managed Zig build job repeats
 the basic fixture cross-build and the Linux/Windows advanced fixture builds
-in a second worktree with independent Go and Zig build caches. The advanced
-Darwin build uses the system SDK on a macOS runner, repeating the build from
-another worktree with an independent Go cache. Managed Zig lacks some Darwin
+in a second worktree. Both builds use explicitly fresh, separate Go and
+Zig build caches; the release workflow does not restore the default Go
+build cache. The advanced Darwin build uses the system SDK on a macOS runner,
+repeating the build from another worktree with an independent Go cache. Managed Zig lacks some Darwin
 SDK libraries required by ordinary Go imports; the
 [multi-host packaging procedure](packaging.md#multi-host-packaging-when-the-macos-sdk-is-required)
 describes why the advanced fixture uses this lane.

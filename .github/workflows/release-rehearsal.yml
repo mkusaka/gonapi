@@ -31,12 +31,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: go.sum
+          cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
       - name: Cross-build actual package archives
+        env:
+          GOCACHE: ${{ runner.temp }}/gonapi-go-primary
+          ZIG_GLOBAL_CACHE_DIR: ${{ runner.temp }}/gonapi-zig-primary
         run: |
           go build -trimpath -o .gonapi-rehearsal ./cmd/gonapi
           ./.gonapi-rehearsal toolchain install
@@ -68,9 +71,18 @@ jobs:
           evidence="$PWD/.gonapi-linux"
           cd "$RUNNER_TEMP/gonapi-repro"
           bash tests/rehearse-linux.sh "$cli" "$CANDIDATE_VERSION"
-          for manifest in basic/archives.json advanced-linux/archives.json advanced-loader/loader.json; do
-            cmp "$evidence/$manifest" ".gonapi-linux/$manifest"
+          status=0
+          for set in basic advanced-linux; do
+            if ! cmp -s "$evidence/$set/archives.json" ".gonapi-linux/$set/archives.json"; then
+              node tests/compare-archives.cjs "$evidence/$set" ".gonapi-linux/$set" || true
+              status=1
+            fi
           done
+          if ! cmp -s "$evidence/advanced-loader/loader.json" .gonapi-linux/advanced-loader/loader.json; then
+            echo 'Full loader archive manifests differ'
+            status=1
+          fi
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-linux
@@ -90,13 +102,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: go.sum
+          cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
       - name: Build SDK-dependent Darwin archive with system compiler
         shell: bash
+        env:
+          GOCACHE: ${{ runner.temp }}/gonapi-go-primary
         run: |
           go build -trimpath -o .gonapi-rehearsal ./cmd/gonapi
           bash tests/rehearse-darwin.sh "$PWD/.gonapi-rehearsal" "$CANDIDATE_VERSION"
@@ -121,7 +135,10 @@ jobs:
           evidence="$PWD/.gonapi-darwin"
           cd "$RUNNER_TEMP/gonapi-repro"
           bash tests/rehearse-darwin.sh "$cli" "$CANDIDATE_VERSION"
-          cmp "$evidence/advanced-darwin/archives.json" .gonapi-darwin/advanced-darwin/archives.json
+          if ! cmp -s "$evidence/advanced-darwin/archives.json" .gonapi-darwin/advanced-darwin/archives.json; then
+            node tests/compare-archives.cjs "$evidence/advanced-darwin" .gonapi-darwin/advanced-darwin || true
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-darwin
@@ -185,7 +202,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: go.sum
+          cache: false
       - name: Rebuild versioned CLI archives and compare their bytes
         run: python3 verification/release_cli.py --version "v$CANDIDATE_VERSION" --out .gonapi-cli-archives
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
