@@ -1,0 +1,118 @@
+name: Native RSS diagnostic controls
+
+# Branch-only experiment; never an acceptance or release workflow.
+on:
+  push:
+    branches: [diagnostic/rss-controls]
+    paths:
+      - '.github/workflows/rss-controls.yml'
+      - 'diagnostics/rss/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rss-controls-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOFLAGS: -trimpath
+  GOTOOLCHAIN: local
+  GOMAXPROCS: '2'
+  CANDIDATE_REVISION: 5ae6b05b59f07526e68758369c176a452a1399f1b704044e03a78a9e0e90a02c
+  ROUNDS: '400'
+
+jobs:
+  controls:
+    name: RSS / ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        mode: [async-only, bare, require-only, pending-mixed]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact unchanged candidate source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$CANDIDATE_REVISION" HEAD
+          git diff --quiet "$CANDIDATE_REVISION" HEAD -- . \
+            ':(exclude).github/workflows/rss-controls.yml' ':(exclude)diagnostics/rss/**'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Build managed Zig candidate without caches from other jobs
+        shell: bash
+        env:
+          GOCACHE: ${{ runner.temp }}/rss-go
+          XDG_CACHE_HOME: ${{ runner.temp }}/rss-toolchain
+          ZIG_GLOBAL_CACHE_DIR: ${{ runner.temp }}/rss-zig
+        run: |
+          set -euo pipefail
+          unset GONAPI_ZIG GOGC GOMEMLIMIT MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMAP_THRESHOLD_ GLIBC_TUNABLES NODE_OPTIONS
+          test "$(go env GOVERSION)" = go1.27.5
+          test "$(node --version)" = v24.24.0
+          mkdir -p .rss-evidence
+          # Build logs can include host paths. Publish only fixed failure stage names.
+          if ! go build -trimpath -o .gonapi-diagnostic ./cmd/gonapi > "$RUNNER_TEMP/rss-build.private" 2>&1; then
+            echo 'Diagnostic CLI build failed'; exit 1
+          fi
+          if ! ./.gonapi-diagnostic toolchain install > "$RUNNER_TEMP/rss-toolchain.private" 2>&1; then
+            echo 'Managed Zig installation failed'; exit 1
+          fi
+          if ! ./.gonapi-diagnostic build -compiler zig -offline -cache=false -source examples/basic -out dist > "$RUNNER_TEMP/rss-addon.private" 2>&1; then
+            echo 'Diagnostic addon build failed'; exit 1
+          fi
+          node - <<'NODE'
+          const assert = require('node:assert/strict')
+          const { execFileSync } = require('node:child_process')
+          const { createHash } = require('node:crypto')
+          const { readFileSync, writeFileSync } = require('node:fs')
+          const { availableParallelism } = require('node:os')
+          const run = (bin, args) => execFileSync(bin, args, { encoding: 'utf8' }).trim()
+          const revision = run('git', ['rev-parse', 'HEAD'])
+          const goVersion = run('go', ['env', 'GOVERSION'])
+          const zigVersion = readFileSync('internal/toolchain/toolchain.go', 'utf8').match(/const ZigVersion = "([0-9.]+)"/)[1]
+          const glibcVersion = process.report.getReport().header.glibcVersionRuntime
+          assert(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision))
+          assert(goVersion === 'go1.27.5' && zigVersion === '0.14.1' && process.version === 'v24.24.0')
+          assert(typeof glibcVersion === 'string' && /^\d+\.\d+$/.test(glibcVersion))
+          const data = { candidateRevision: process.env.CANDIDATE_REVISION, diagnosticRevision: revision,
+            goVersion, zigVersion, nodeVersion: process.version, glibcVersion,
+            addonSha256: createHash('sha256').update(readFileSync('dist/addon.node')).digest('hex'),
+            gomaxprocs: 2, availableParallelism: availableParallelism(), compiler: 'managed Zig', artifactCache: false }
+          writeFileSync('.rss-evidence/build.json', JSON.stringify(data, null, 2) + '\n')
+          console.log(JSON.stringify(data))
+          NODE
+      - name: Run independent diagnostic process
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          unset NODE_OPTIONS GOGC GOMEMLIMIT MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMAP_THRESHOLD_ GLIBC_TUNABLES
+          mkdir -p .rss-evidence
+          status=0
+          node --expose-gc diagnostics/rss/retention.cjs --mode "$MODE" --addon dist --rounds "$ROUNDS" --smaps \
+            > "$RUNNER_TEMP/rss-raw.private" 2> "$RUNNER_TEMP/rss-stderr.private" || status=$?
+          node diagnostics/rss/summarize.cjs "$RUNNER_TEMP/rss-raw.private" \
+            .rss-evidence/samples.jsonl .rss-evidence/summary.json "$MODE" "$ROUNDS" "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rss-control-${{ matrix.mode }}
+          path: .rss-evidence/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 3
