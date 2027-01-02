@@ -21,7 +21,7 @@ on:
         type: choice
         required: true
         default: full
-        options: [smoke, pilot, full, allocator-smoke, allocator, allocator-split]
+        options: [smoke, pilot, full, allocator-smoke, allocator, allocator-split, reservations]
 
 permissions:
   contents: read
@@ -32,6 +32,7 @@ concurrency:
 
 jobs:
   compare:
+    if: inputs.profile != 'reservations' && !contains(github.event.head_commit.message, '[worker-reservations]')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ (inputs.profile == 'full' || startsWith(inputs.profile, 'allocator') || contains(github.event.head_commit.message, '[allocator-rss:') || contains(github.event.head_commit.message, '[paired-rss:full]')) && 355 || 60 }}
     env:
@@ -127,5 +128,74 @@ jobs:
         with:
           name: bare-worker-pages
           path: ${{ runner.temp }}/worker-pages/
+          if-no-files-found: error
+          retention-days: 7
+
+  reservations:
+    # Keep all versions on one runner. This job never builds or loads gonapi;
+    # comparisons of different V8 releases do not qualify a release candidate.
+    if: inputs.profile == 'reservations' || contains(github.event.head_commit.message, '[worker-reservations]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the common checkout and runtime platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/reservations"
+          git rev-parse HEAD > "$RUNNER_TEMP/reservations/revision.txt"
+          getconf GNU_LIBC_VERSION > "$RUNNER_TEMP/reservations/libc-version.txt"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - name: Observe bare Workers with Node 22.24.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset LD_PRELOAD NODE_OPTIONS NODE_PATH GLIBC_TUNABLES MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMAP_THRESHOLD_
+          test "$(node --version)" = v22.24.0
+          node --test diagnostics/rss/worker-smaps.test.cjs diagnostics/rss/worker-reservations.test.cjs
+          node --expose-gc diagnostics/rss/worker-reservations.cjs \
+            --rounds 100 --workers 100 --group 4 > "$RUNNER_TEMP/reservations/node-22.24.0.jsonl"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Observe bare Workers with Node 24.24.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset LD_PRELOAD NODE_OPTIONS NODE_PATH GLIBC_TUNABLES MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMAP_THRESHOLD_
+          test "$(node --version)" = v24.24.0
+          node --test diagnostics/rss/worker-smaps.test.cjs diagnostics/rss/worker-reservations.test.cjs
+          node --expose-gc diagnostics/rss/worker-reservations.cjs \
+            --rounds 100 --workers 100 --group 4 > "$RUNNER_TEMP/reservations/node-24.24.0.jsonl"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Observe bare Workers with Node 26.15.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset LD_PRELOAD NODE_OPTIONS NODE_PATH GLIBC_TUNABLES MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMAP_THRESHOLD_
+          test "$(node --version)" = v26.15.1
+          node --test diagnostics/rss/worker-smaps.test.cjs diagnostics/rss/worker-reservations.test.cjs
+          node --expose-gc diagnostics/rss/worker-reservations.cjs \
+            --rounds 100 --workers 100 --group 4 > "$RUNNER_TEMP/reservations/node-26.15.1.jsonl"
+      - name: Hash the three completed aggregate logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/reservations"
+          sha256sum node-22.24.0.jsonl node-24.24.0.jsonl node-26.15.1.jsonl > sha256.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bare-worker-reservations
+          path: ${{ runner.temp }}/reservations/
           if-no-files-found: error
           retention-days: 7

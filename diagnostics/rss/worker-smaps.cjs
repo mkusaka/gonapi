@@ -65,7 +65,7 @@ function mergeTotals(left, right) {
   }
 }
 
-function parseSmaps(text) {
+function parseSmaps(text, observeVma) {
   const totals = newTotals(), groups = new Map(), byPermission = new Map(), adjacency = new Map()
   let current = null, prevEnd = null, span = null
 
@@ -96,6 +96,9 @@ function parseSmaps(text) {
     }
     assert(start < end && (prevEnd === null || prevEnd <= start), 'unordered or overlapping VMA range')
     prevEnd = end
+    // For a separate in-process reservation tracker only. Raw ranges and
+    // names must never be serialized, logged, or returned as aggregates.
+    if (observeVma) observeVma(current)
     const bin = sizeBin(values.Size)
     const label = `${kind}/${permissions}/${bin}`
     if (!groups.has(label)) groups.set(label, { kind, permissions, sizeBin: bin, ...newTotals() })
@@ -283,4 +286,4 @@ if (require.main === module) {
     parentPort.postMessage('ready')
   }
 }
-module.exports = { parseSmaps }
+module.exports = { parseSmaps, boundedRound }

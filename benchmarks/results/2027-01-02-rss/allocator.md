@@ -103,9 +103,9 @@ after idle, GC and trim; the extra slope tracks the transfer path, not
 merely a pending Promise. This does not establish a particular upstream
 leak or explain Node's separate bare-Worker RSS growth.
 
-[Node 24.24.0's External wrapper](https://github.com/nodejs/node/blob/v24.24.0/src/js_native_api_v8.cc#L763-L804)
+[Node 24.24.0's External wrapper](https://github.com/nodejs/node/blob/v24.24.0/src/js_native_api_v8.cc#L833-L878)
 uses a weak callback to delete a native allocation. The
-[creation path](https://github.com/nodejs/node/blob/v24.24.0/src/js_native_api_v8.cc#L2453-L2478)
+[creation path](https://github.com/nodejs/node/blob/v24.24.0/src/js_native_api_v8.cc#L2674-L2699)
 creates the wrapper even when no user finalizer was given. gonapi did not
 need a native pointer in the token: the originating frame is available in
 the active transfer. A private JS object and strict identity preserve the
@@ -119,3 +119,55 @@ include both synchronous and pending arms. Current controls count pending
 constructors too and compare the **corrected** wrapper to that same
 wrapper with Go memory sampling enabled. See the
 [diagnostic procedure](../../../diagnostics/rss/README.md).
+
+## Remeasurement after integrating object identity
+
+[Run 53220159621](https://github.com/mkusaka/gonapi/actions/runs/53220159621/job/164808604267),
+[revision 825d9444](https://github.com/mkusaka/gonapi/commit/825d94444b3680fc002dc37257a76dc842f07148c97e69f396d0cde7174be9a4).
+Artifact 18434856791, ZIP SHA-256
+`5bba9f3567a3f2376bbdb0e99c8d793a134ffc83b575406360087aaafde61cc5`.
+Same versions (Linux x64, Node 24.24.0, Go 1.27.5, GCC 13.3.0, glibc
+2.39, GOMAXPROCS=2) on a **different** disposable runner. This time
+both variants used the production generator's corrected return path.
+The plain addon used a system compiler, not the release binary. Only the
+instrumented variant includes Go memory probes.
+
+The 14 fresh processes each terminated 6,400 Workers (200 × 32; 89,600
+total). The fitted interval was rounds 101–200, as before. Slopes are
+**bytes per Worker**. The last column is absolute bytes after 12 seconds
+of idle time, parent GC and allocator trim.
+
+| Arm | RSS | glibc uordblks | Final glibc uordblks |
+| --- | ---: | ---: | ---: |
+| plain-bare-9 | 657.89 | 26.20 | 3,684,064 |
+| plain-pure-js-9 | 661.35 | 23.05 | 3,694,144 |
+| plain-require-only-9 | 748.50 | 2.02 | 3,735,856 |
+| plain-sync-cgo-9 | 714.98 | 12.96 | 3,716,560 |
+| plain-settled-9 | 247.84 | 15.82 | 3,758,544 |
+| plain-pending-waits-9 | 311.55 | 23.72 | 3,748,864 |
+| plain-class-only-9 | 661.27 | 11.46 | 3,717,712 |
+| plain-class-alias-1 | 972.43 | 16.02 | 3,737,216 |
+| plain-class-alias-9 | 468.29 | 16.87 | 3,735,632 |
+| instrumented-class-alias-9 | 522.70 | 20.46 | 3,739,184 |
+| plain-pending-class-9 | 325.33 | 17.70 | 3,731,488 |
+| instrumented-pending-class-9 | 454.99 | 18.59 | 3,729,040 |
+| instrumented-pending-mixed-9 | 161.21 | 17.22 | 3,732,816 |
+| plain-pending-mixed-9 | 537.07 | -0.09 | 3,739,600 |
+
+The plain glibc slope changed from **466.95 to 16.87** for nine synchronous
+aliases, **465.16 to 17.70** for nine pending class operations and
+**70.73 to −0.09** for the single alias in the mixed case. In the new
+run, the slope with nine aliases (16.87) was similar to one (16.02).
+The old excess that scaled with the alias count was not reproduced.
+After idle, GC and trim, the old-minus-new differences per measured alias
+were 49.61, 51.36 and 48.02 bytes respectively. These comparisons are
+consistent with the earlier **same-runner** isolated token substitution.
+Do not interpret the small negative estimate as recovering memory per
+operation, or any difference as an exact allocation size.
+
+This does not remove the [separate bare-Worker RSS effect](bare-pages.md).
+Process RSS varies substantially across arms; it is not interchangeable
+with the glibc in-use signal. The published artifact contains summaries
+and hashes rather than raw samples. The ZIP digest, build metadata,
+work counts, measurement windows and post-round arithmetic were verified;
+the original slopes cannot be independently refitted from summaries.

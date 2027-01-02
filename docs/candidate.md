@@ -2,22 +2,47 @@
 
 ## Current engineering candidate
 
-**Qualification is open.** Class results now use a scoped JS object
-identity token instead of a Node-API External. In a [controlled
-comparison](../benchmarks/results/2027-01-02-rss/allocator.md#separating-construction-transfer-and-pending-work),
-nine synchronous alias returns per terminated Worker produced glibc used
-memory slopes of 466.95 B/Worker before and 8.57 B/Worker with the replacement
-token. The comparison used separate diagnostic builds; it is not a
-qualification of the production binary or a fix for all Worker RSS growth.
+**Continuous qualification is still open.** The [class-transfer fix](https://github.com/mkusaka/gonapi/commit/825d94444b3680fc002dc37257a76dc842f07148c97e69f396d0cde7174be9a4)
+uses a private, scoped object identity instead of a Node-API External.
+[The original comparison](../benchmarks/results/2027-01-02-rss/allocator.md#separating-construction-transfer-and-pending-work)
+found glibc used-memory slopes of 466.95 vs 8.57 bytes per Worker for
+nine synchronous alias returns. [Remeasuring the integrated fix](../benchmarks/results/2027-01-02-rss/allocator.md#remeasurement-after-integrating-object-identity)
+found 16.87 bytes per Worker for that case, down from 466.95 before
+integration. This is not a fix for all Worker RSS growth.
+[Repeated bare Workers](../benchmarks/results/2027-01-02-rss/bare-pages.md)
+show a separate effect without loading gonapi.
 
-The updated qualification source manifest is
+| Gate at `825d9444` | Result |
+| --- | --- |
+| [Native CI](https://github.com/mkusaka/gonapi/actions/runs/53220159596) | 11/11 jobs passed, including alias and disposal regressions |
+| [Archive rehearsal](https://github.com/mkusaka/gonapi/actions/runs/53220159637) | 13/13 jobs passed, including transferred package consumers |
+| [Lifecycle counts](https://github.com/mkusaka/gonapi/actions/runs/53220159633) | Passed; a short, separate build, not a duration attempt |
+| [Independent standalone builds](https://github.com/mkusaka/gonapi/actions/runs/53220159602) | All 11 files identical, each build passed all 16 consumer tests |
+| [Continuous qualification](../verification/qualification.md) | Open. Requires one 86,400-second run; 256 MiB maximum sampled RSS growth |
+| Publication | Deferred |
+
+The counts-only transcript from Node 24.22.3 covers 10 million synchronous
+results, one million Promise results and 1,000 Worker terminations in
+14.157 s. Peak sampled growth was 50.758 MiB. Replaying the original log
+with the duration checker correctly rejected it as too short.
+
+The [standalone candidate pins](../verification/candidates/825d9444-linux-x64.json)
+identify **Node 24.24.0**, not the short test's runtime. On Linux x64,
+Go 1.27.5 and managed Zig 0.14.1 produced a 1,854,592-byte `addon.node`
+with SHA-256 `cecc89a93b2eef5fbd9669441a650f0723e342656021350c64fca1f1ee681062`.
+The same native bytes appeared in both standalone builds and in the
+rehearsal's Linux x64 basic package (tarball SHA-256
+`26bf8c6ddb4930677f25f7adfa141a69ffcfa22f0d7fb289fe6b5fbc1d6efa86`,
+artifact 18434621312). The standalone and split **packages** have
+different layouts. Matching one binary is not a package identity check.
+
+The [transfer check](../verification/qualification.md#verify-the-received-standalone-archive)
+matched all 14 ZIP members, the independent rebuild receipts and the trusted
+revision's qualification inputs. The manifest is
 `5d100d46bd974de1a2f6d87f4895663d17990b4d897432ef85444d4517bb1a3f`.
-Recheck the full Native CI, archive rehearsal, lifecycle count profile,
-[standalone rebuild](../verification/qualification.md#prepare-a-new-standalone-candidate-without-using-the-soak-host)
-and uninterrupted 24-hour run on this new candidate. The supervisor, stress
-workload, minimum duration and 256 MiB RSS-growth limit are unchanged.
-Do **not** credit any time or binary results from the preceding candidate.
-No tag or npm publication is implied by these tests.
+Use the unmodified supervisor and stress workload. Do **not** credit any
+time, observations or pass result from an older build or a different host.
+No tag or npm publication is implied.
 
 ## Previous engineering candidate (5ae6b05b)
 

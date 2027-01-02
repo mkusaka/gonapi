@@ -162,3 +162,42 @@ and its own script. Its plain build used the original External token; its
 second build changed just the generated transfer mechanism. Do not compare
 the label "plain" across revisions as if it were the same binary. See the
 [allocator measurements](../../benchmarks/results/2027-01-02-rss/allocator.md).
+
+## Runtime reservations
+
+Dispatch the `reservations` profile of the Worker controls workflow, or
+include `[worker-reservations]` on a matching main push. The job runs Node
+22.24.0, 24.24.0 and 26.15.1 sequentially on **one** Linux x64 host. It does
+not load gonapi or a profiling addon, run release qualification or change
+the candidate's Node pin. To reproduce under each version on an idle host:
+
+```sh
+node --test diagnostics/rss/worker-smaps.test.cjs diagnostics/rss/worker-reservations.test.cjs
+env -u NODE_OPTIONS -u LD_PRELOAD node --expose-gc diagnostics/rss/worker-reservations.cjs \
+  --rounds 100 --workers 100 --group 4 > reservations.jsonl
+```
+
+Each process contains two warmup terminations and 10,000 measured
+Workers, with explicit parent GC after each round. This follows up on the
+[large-reservation signal](../../benchmarks/results/2027-01-02-rss/bare-pages.md).
+Check the version header, all samples and completion record before fitting.
+A process-local integer ID means that the same anonymous span boundaries
+were visible at consecutive observations. A gap or changed boundary starts
+a new ID. No address, path, mapping name or digest of an address is logged.
+These observations cannot show a change that occurred and reverted between
+samples.
+
+The primary fingerprint is an exact 256 MiB anonymous range with a 64 KiB
+read-only prefix. Also report 256 MiB ranges without a recognized prefix
+and 256 MiB minus 64 KiB ranges separately. Record 64 KiB and 16 KiB
+boundary alignment and writable increments: different builds can use
+different segment sizes. A structural match is not allocator identity.
+
+For each continuously visible ID, fit each byte counter against the
+number of measured terminations (ordinary least squares, bytes/Worker).
+Use rounds 11–100 as the primary window. Check rounds 1–100, 11–55 and
+56–100 separately, and report the change from warmup to round 100.
+Distinguish writable size, size with no access, writable RSS and total
+RSS. A missing or discontinuous span is unobserved, not a measured slope
+of zero. Never combine IDs or substitute whole-process RSS for a missing
+reservation.
