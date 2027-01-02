@@ -1,8 +1,10 @@
 # Worker RSS observations (diagnostic only)
 
-Follow-ups: [paired, same-host measurements](paired/README.md) and
-[allocator controls](allocator.md). These reports never count toward a
-continuous qualification.
+Follow-ups: [paired, same-host measurements](paired/README.md),
+[allocator controls and the class-transfer fix](allocator.md),
+[bare Worker page accounting](bare-pages.md) and
+[Node 22/24/26 reservation measurements](reservations.md).
+These reports never count toward continuous qualification.
 
 [Hosted run 53138455144](https://github.com/mkusaka/gonapi/actions/runs/53138455144)
 tested candidate `5ae6b05b`, driver `7ed421a4`, on four **separate** Linux x64
@@ -99,7 +101,7 @@ with builds underway make these magnitudes unsuitable for extrapolation.
 For example, require-only minus parent-load changed sign between passes
 (−80,543 and +16,569 B/Worker).
 
-The next measurement is the clean-runner full paired profile. Compare
-repeatable increments with direct live-resource counts and Go heap in use
-versus idle/released pages before attributing growth. No slope, passing
-control, or combined run duration closes the continuous qualification gate.
+The [full paired run](paired/README.md) subsequently completed on a clean
+runner. The [class-transfer comparison](allocator.md) separates the cost
+of the old token from pending work. No slope, passing control or combined
+run duration closes the continuous qualification gate.

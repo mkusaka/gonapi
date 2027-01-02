@@ -9,8 +9,10 @@ found glibc used-memory slopes of 466.95 vs 8.57 bytes per Worker for
 nine synchronous alias returns. [Remeasuring the integrated fix](../benchmarks/results/2027-01-02-rss/allocator.md#remeasurement-after-integrating-object-identity)
 found 16.87 bytes per Worker for that case, down from 466.95 before
 integration. This is not a fix for all Worker RSS growth.
-[Repeated bare Workers](../benchmarks/results/2027-01-02-rss/bare-pages.md)
-show a separate effect without loading gonapi.
+In a [bare Worker comparison](../benchmarks/results/2027-01-02-rss/reservations.md),
+one Node 24.24.0 reservation gained 448.046 resident bytes per Worker
+without loading gonapi. This is a separate risk to the continuous run,
+not a budget adjustment or a prediction of the final result.
 
 | Gate at `825d9444` | Result |
 | --- | --- |
