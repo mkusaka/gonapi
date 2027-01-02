@@ -1,0 +1,43 @@
+name: Repeated native boundary benchmarks
+# One diagnostic branch only; no qualification, package publishing or normal CI.
+on:
+  push:
+    branches: ['verify/native-bench-825d9444']
+    paths:
+      - '.github/workflows/repeat-native-bench.yml'
+      - 'benchmarks/repeat-hosted.sh'
+      - 'benchmarks/host-load.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repeated-native-boundary-825d9444
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Build fixtures and run serial three-way benchmarks
+        run: bash benchmarks/repeat-hosted.sh "$RUNNER_TEMP/gonapi-repeated-bench"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: repeated-native-benchmark-evidence
+          path: ${{ runner.temp }}/gonapi-repeated-bench/
+          if-no-files-found: error
+          retention-days: 14
