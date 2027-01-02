@@ -47,6 +47,8 @@ jobs:
           python3 -B verification/test_check_qualification.py
           python3 -B verification/test_check_observation.py
           python3 -B verification/test_observe_status.py
+          python3 -B verification/test_rebuild_candidate.py
+          python3 -B verification/test_check_rebuild_archive.py
           python3 -B verification/release_cli.py --self-test
       - run: go vet ./...
       - run: go test -race -count=1 ./...

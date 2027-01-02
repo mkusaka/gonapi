@@ -165,3 +165,39 @@ running attempt's dist, repository or pins. After any previous run is
 finished or deliberately ended with its records retained, prepare a new
 source tree and output directory, verify the transferred package on that
 host, and perform the ordinary continuous qualification from zero.
+
+### Verify the received standalone archive
+
+Use a trusted checkout with the full candidate commit available locally.
+Confirm the successful [build run](https://github.com/mkusaka/gonapi/actions/runs/53220159602),
+its head and the artifact digest **outside** the downloaded ZIP.
+For artifact 18433942126 at `825d9444`, run this before extraction:
+
+```sh
+python3 -B verification/check_rebuild_archive.py /path/to/candidate.zip \
+  --sha256 5f3374d665e1b8df16c9792720389a7a0a879cdbe3e411af6d90bbd0e7445469 \
+  --source-repo . \
+  --revision 825d94444b3680fc002dc37257a76dc842f07148c97e69f396d0cde7174be9a4
+```
+
+The reader checks the ZIP, both build receipts, the eleven-file standalone
+package and the trusted Git revision's raw blobs without loading an addon
+or checking out the archive. Compare the returned pins with the
+[reviewed candidate](candidates/825d9444-linux-x64.json). A consistent
+transfer is neither an execution test nor independent attestation.
+Hosted artifacts expire. Preserve the original ZIP and its independent
+digest privately, and recheck the exact bytes again after transfer.
+
+Use only that revision and its matching standalone `dist` on the intended
+Linux x64 host. Before starting a new attempt, run the Node 24.24.0
+consumer checks on the transferred files:
+
+```sh
+node --test tests/basic.test.cjs tests/properties.cjs tests/benchwork.cjs
+```
+
+Recheck the source and package hashes. Record the new process in a fresh
+directory with its own observer as described above, then check terminal
+evidence against **these** pins. The older `5ae6b05b` pin files do not
+apply. Do not change the workload or the duration/RSS gates to compensate
+for runtime-specific memory behavior.
