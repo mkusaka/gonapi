@@ -1,0 +1,80 @@
+name: Candidate Go unit test statement coverage
+on:
+  push:
+    branches: ['verify/coverage-825d9444']
+    paths: ['.github/workflows/candidate-go-statement-coverage.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check measurement source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "825d94444b3680fc002dc37257a76dc842f07148c97e69f396d0cde7174be9a4"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/candidate-go-statement-coverage.yml"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Uncached root Go unit test suite with cross-package instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go env GOOS GOARCH CGO_ENABLED
+          go list ./... | tee "$RUNNER_TEMP/packages.txt"
+          go test -count=1 -covermode=set -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover.out" ./...
+          go tool cover -func="$RUNNER_TEMP/cover.out" > "$RUNNER_TEMP/functions.txt"
+          tail -n 1 "$RUNNER_TEMP/functions.txt"
+      - name: Count unique statements within the root module for linux/amd64
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections, os, pathlib
+          d = pathlib.Path(os.environ["RUNNER_TEMP"])
+          packages = (d / "packages.txt").read_text().splitlines()
+          raw = (d / "cover.out").read_text().splitlines()
+          assert raw[0] == "mode: set"
+          blocks = {}
+          for row in raw[1:]:
+              region, weight, hits = row.rsplit(" ", 2)
+              weight, hits = int(weight), int(hits)
+              assert region not in blocks or blocks[region][0] == weight
+              blocks[region] = (weight, bool(hits) or blocks.get(region, (0, False))[1])
+          bypkg = collections.defaultdict(lambda: [0, 0])
+          for region, (weight, hit) in blocks.items():
+              filename = region.rsplit(":", 1)[0]
+              pkg = filename.rsplit("/", 1)[0]
+              bypkg[pkg][0] += weight * hit
+              bypkg[pkg][1] += weight
+          assert not (set(bypkg) - set(packages)), set(bypkg) - set(packages)
+          total = tuple(sum(v[i] for v in bypkg.values()) for i in range(2))
+          def fmt(name, a, b):
+              pct = f"{a/b:.2%}" if b else "not instrumented"
+              return f"{name}: {a}/{b} ({pct})"
+          summary = [fmt("TOTAL", *total)]
+          summary += [fmt(p, *bypkg[p]) for p in packages]
+          summary += ["Scope: statements, not lines or branches. Root-module Go tests only; ignores Node-driven E2E, native C, generated addons, nested modules, other platforms and test files. A zero denominator is uninstrumented, not 0% coverage."]
+          print("\n".join(summary))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              print("### Go root-module statement coverage\n\n```text", *summary, "```", sep="\n", file=f)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gonapi-go-unit-coverage-825d9444
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/cover.out
+            ${{ runner.temp }}/functions.txt
+            ${{ runner.temp }}/packages.txt
