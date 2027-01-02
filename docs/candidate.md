@@ -46,6 +46,166 @@ Use the unmodified supervisor and stress workload. Do **not** credit any
 time, observations or pass result from an older build or a different host.
 No tag or npm publication is implied.
 
+### Public interface and runtime compatibility
+
+The [source comparison](https://github.com/mkusaka/gonapi/compare/5ae6b05b59f07526e68758369c176a452a1399f1b704044e03a78a9e0e90a02c...825d94444b3680fc002dc37257a76dc842f07148c97e69f396d0cde7174be9a4)
+has one production-runtime change, in `internal/codegen/assets/classes.inc`.
+The Go helper API, compiler/type mapping, generated declaration emitter,
+CLI/configuration, and loader/packaging code are unchanged. There is no
+new public migration for this fix; rebuild the addon using the matching
+CLI and module revision as before.
+
+The private transfer checks strict object identity, the active class and
+the unconsumed frame handle. It restores the previous transfer after
+construction, and retains frame ownership until wrapping succeeds. A
+nil result remains `null`. A non-nil class result creates an independent
+JS wrapper sharing the instance and lock. Disposing a wrapper is
+idempotent and does not close the remaining aliases or already retained
+in-flight native work.
+
+The [Linux x64 Node 24 job](https://github.com/mkusaka/gonapi/actions/runs/53220159596/job/164808603945)
+passed the basic alias/disposal and constructor-input regression, advanced
+factory and class lifetime tests, scoped callback and stream tests, strict
+TypeScript checks, and the registry/lockfile/CJS/ESM consumer checks.
+The [actual transferred archive matrix](https://github.com/mkusaka/gonapi/actions/runs/53220159637)
+also checks class aliases through both CJS and ESM package entry points.
+The [later Native CI](https://github.com/mkusaka/gonapi/actions/runs/53228330670)
+and [archive rehearsal](https://github.com/mkusaka/gonapi/actions/runs/53228330647)
+passed after diagnostic and evidence-tool updates without changing the
+production source. The native matrix covers Node 22 and 24 on Linux x64
+and arm64 (glibc), macOS arm64 and Windows x64, plus Node 26 on Linux x64.
+
+The [end-to-end examples](../tests/examples.test.cjs) build and run six
+ordinary Go use cases (unmodified standard-library functions, concrete
+generics, CSV, gzip, digests compared with Node crypto, and an io.Reader
+adapter), plus a fresh CLI project. The [matched Rust fixture](../benchmarks/napi-rs/README.md)
+uses the actual pinned napi-rs dependency; it implements equivalent
+benchmark operations, rather than porting the upstream napi-rs example
+or test corpus. No third-party application port is qualified by this
+matrix.
+
+This remains the 64-bit Node-API 8 preview described in the
+[compatibility](compatibility.md), [compiler](compiler.md) and
+[runtime](runtime.md) contracts. Arbitrary interfaces and generic function
+exports still need concrete adapters; callbacks are scoped and synchronous;
+borrowed views must not outlive their invocation; cancellation is
+cooperative; the macOS SDK limitation still applies. The Gobra proof job
+and lifecycle count tests are scoped evidence, not whole-runtime memory
+safety or 24-hour qualification.
+
+### Test and proof scope
+
+The [candidate quality job](https://github.com/mkusaka/gonapi/actions/runs/53220159596/job/164808603821)
+passed vet/race, deterministic property tests and C arena ASan/UBSan checks.
+It killed all 17 selected Go mutations and six C mutations, and completed
+873,191 fuzz executions across seven targets without a failure. These
+curated mutations and bounded fuzz runs are not coverage percentages or
+exhaustive input guarantees. The [verification procedure](../verification/README.md)
+records the property-test and mutation/oracle scopes.
+
+The [dedicated statement-coverage run](https://github.com/mkusaka/gonapi/actions/runs/53274832465/job/164983727768)
+on Go 1.27.5, Linux amd64, and the exact corrected source used
+`go test -count=1 -covermode=set -coverpkg=./... -coverprofile=... ./...`.
+The root Go module covered 1,921/2,840 unique statements (67.64%;
+`go tool cover -func` reported 67.6%). Excluding examples,
+the `cmd`, `internal` and `napi` packages covered 1,878/2,650 (70.87%).
+Compiler coverage was 546/624 (87.50%), code generation 426/536 (79.48%),
+CLI 401/719 (55.77%), build 290/485 (59.79%), and toolchain 48/108 (44.44%).
+These are Linux Go unit-test results, not aggregate native/JavaScript
+coverage: generated wrappers and Go text templates, C, JS, Node-only
+end-to-end paths and nested benchmark modules are excluded. The
+[time-limited coverage artifact](https://github.com/mkusaka/gonapi/actions/runs/53274832465/artifacts/18456233011)
+contains the raw profile, function summaries and package counts.
+
+The [Gobra job](https://github.com/mkusaka/gonapi/actions/runs/53220159596/job/164808603567)
+reported zero errors with overflow checking and all 15 postconditions of
+five production helpers: `IsIdentStart`, `IsIdentContinue`, `checkedSize`,
+`nextOffset` and `ringIndex`. The [proof script](../verification/prove.sh)
+stages the actual sources. Whole-project proof coverage is not quantified;
+generated C/Go interop, V8 lifetimes and concurrent cleanup are not proved.
+
+### Distribution and notice readback
+
+At `825d9444`, [release rehearsal 53220159637](https://github.com/mkusaka/gonapi/actions/runs/53220159637)
+passed all 13 jobs, including independent builds and nine transferred
+CLI/addon consumer jobs. Independent read-only inspection of the delivered
+ZIPs matched their GitHub artifact SHA-256 digests:
+
+- Addons 18434621312: `eeeaf0eb15fc22acc1bfdac45b25e48f1c65eecb6f42d60be34ebc4c7ce76432`
+- CLI 18433771769: `b78a06394367f950c8f8d78e0f1e88cfcfd20633a443229bc8018d41208204e6`
+
+All ten npm tarballs (basic/advanced loaders and four native targets each)
+and four CLI archives passed file-inventory, manifest and hash checks. npm
+SHA-1/SHA-512 integrity, exact optional dependency versions,
+`engines.node >=22`, target OS/CPU/libc metadata and binary architectures
+agreed. All packaged licenses/notices matched the reviewed source bytes.
+The complete MIT and BSD texts matched the project, bundled headers,
+installed Go 1.27.5 SDK and, for CLI notices, the go-toml/v2 v2.4.3
+module-cache license (whitespace-normalized comparison). Static Go build
+metadata confirmed Go 1.27.5 throughout, no additional imported Go modules
+in the eight fixture addons, and only go-toml/v2 v2.4.3 in the four CLI
+executables. The standalone candidate also has the exact notices; omitting
+an application license is the intentional default.
+
+The scope is Linux x64/arm64 glibc, macOS arm64, and Windows x64, not arbitrary
+targets or applications. Exact upstream provenance for every copied Node-API
+header remains unconfirmed. The four bindings headers are byte-identical
+to those first bundled in
+[`1cce19a`](https://github.com/mkusaka/gonapi/commit/1cce19a0ff32adc81f52e4fa76db22449da6962715db9b421de3e8d81da847a7).
+Compared with
+[Node 24.24.0](https://github.com/nodejs/node/tree/v24.24.0/src), the bundled
+`node_api.h` and `node_api_types.h` match byte for byte. The other two
+headers retain the stable declarations; a line-by-line comparison finds
+only removal of experimental declarations or preprocessor branches (and
+one blank line added in `js_native_api_types.h`). That comparison does not
+establish the original copied revision. Application-specific native-library
+and license inventory and embedded-data review remain the publisher's
+responsibility. These checks do not establish legal clearance.
+
+[Recovery](recipes.md#recover-a-missing-platform-package) and
+[maintenance](release.md#maintenance) document restoring matching,
+previously verified versions and lockfiles, installing optional
+dependencies, restarting Node and rebuilding changed addons. Offline
+lockfile restoration passed in the consumer matrix; production rollback,
+signing and publication were not exercised. Preserve verified archives
+beyond their CI expiry. No prior stable version is implied.
+
+### Repeated final-source performance comparison
+
+[Run 53274517400](https://github.com/mkusaka/gonapi/actions/runs/53274517400)
+repeated the matched three-way fixtures on the corrected source. Its
+[raw evidence](https://github.com/mkusaka/gonapi/actions/runs/53274517400/artifacts/18456299291)
+ZIP SHA-256 is
+`49888a177037770435360e5e456a3bb5355b3edbbae7f6ef5fafc3bbf8e27f93`.
+All nine archive members and thirteen fixture hashes matched, and the timed-batch
+medians were independently recomputed. The isolated Linux x64 hosted job
+used one AMD EPYC 7763 runner (four logical CPUs), Node 24.24.0,
+Go 1.27.5, Rust 1.101.0, gcc 13.3, glibc 2.39, GOMAXPROCS=2 and the locked
+napi-go 0.1.0 and napi-rs 3.18.0 releases. Build steps finished before
+timing. Idle intervals before/after measured 99.40%/99.55%; observed steal
+time was zero. Shared infrastructure and GC still introduce variability.
+
+Nine independent repetitions per synchronous mode measured 17 cases, nine timed batches
+per implementation and 40,043,484 calls across the two modes. Gonapi
+had lower medians than napi-go for 14/17 interleaved and 12/17 isolated
+cases; versus napi-rs, 7/17 and 10/17 respectively.
+
+| Metric | gonapi | napi-go | napi-rs |
+| --- | ---: | ---: | ---: |
+| Async, 1 in flight (ns/call) | 27,697 | 25,870 | 32,656 |
+| Async, 64 in flight (ns/call) | 3,116 | 2,574 | 5,400 |
+| Ready after load and first call (ms) | 2.797 | 2.442 | 0.993 |
+
+The fixtures compare observable results and ownership before measuring.
+The diagnostic binary uses the system C compiler, not the pinned managed
+Zig release binary. These are measured performance observations for the
+candidate source, not a universal ranking or qualification of the archived
+binary. Microbenchmarks, allocation sampling, A/B optimizations and
+memory/lifecycle diagnostics are documented; a CPU sampling profile of
+gonapi and profile-guided CPU optimization have not been established.
+
+See the [preserved data, detailed tables and independent reader](../benchmarks/results/2027-01-02-performance/README.md).
+
 ## Previous engineering candidate (5ae6b05b)
 
 The production code and release verification workflow at

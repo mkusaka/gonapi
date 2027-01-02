@@ -1,0 +1,46 @@
+{
+  "diagnosticOnly": true,
+  "candidate": "825d94444b3680fc002dc37257a76dc842f07148c97e69f396d0cde7174be9a4",
+  "measurementRevision": "cdd98fd1edf27dc80923e8ddb09f1903775f3fcf9fa94b46b73ad193776af7e9",
+  "runsPerMode": 9,
+  "startupRunsPerImplementation": 9,
+  "node": "v24.24.0",
+  "go": "go1.27.5",
+  "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "cc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "libc": "glibc 2.39",
+  "gomaxprocs": 2,
+  "napiGo": "0.1.0",
+  "napiRs": "3.18.0",
+  "compiler": "system",
+  "goflags": "-trimpath",
+  "fixtureSha256": {
+    "benchmarks/run.cjs": "41229d5a6b83813159c34ef536a243c330f12eae8425ebd41f916871da3ea1d3",
+    "benchmarks/report.cjs": "402f76fb08e2ed1473d58961ff1c4275c72cf54b6d9f7ade8c020350ff45e031",
+    "benchmarks/isolated.cjs": "acfe208a62f0f6643081747c7a2e792bc2f1fd80038c0939bcedd5987b70747c",
+    "benchmarks/async.cjs": "ff72ee3c92dc36b5626102df547300e86d3af7c92f96294a7cb603a4ed1d05f6",
+    "benchmarks/async-matrix.cjs": "d5529601d01586e8520b407a9f3b26edf6896b7662b46e3d0a1d2314e9837a22",
+    "benchmarks/startup.cjs": "cef31d0dab3362c41c4abd77548e3bd20c3671f85174c35cd15e7120d019b69c",
+    "benchmarks/baseline/main.go": "b470b87fbf09c4f9553c51c06e8a6e81cf1fbc47758cd211a8a31381dd1d70e0",
+    "benchmarks/baseline/go.mod": "cf899f85b09492cf508c0ef109e89e7a92c52ed160683ff9ba8f6005222269b0",
+    "benchmarks/baseline/go.sum": "c7cf086cdbe53db09149b24e4f5a5538f2ce476b31eb8e61c82a15d45f359d99",
+    "benchmarks/napi-rs/Cargo.toml": "d5fb044d534d7c5530338424c9580e31031bb323b69b3240be9eebaf53cb0d33",
+    "benchmarks/napi-rs/Cargo.lock": "ae1ade5ddcbb628161b2e86b86d4d7385ce13826c8772039b811cb2ff5863cad",
+    "benchmarks/napi-rs/src/lib.rs": "e0e791b05b0fcfe395065c14a32e5fd3c263f2d18c5810c59e7eb6685d646486",
+    "benchmarks/napi-rs/build.rs": "fcbd1ff3f627a7553fa1704dc6f558998daff8bc256015c37aace62cc49ce584"
+  },
+  "binaries": {
+    "gonapi": {
+      "sha256": "dd1b5acfc3278d53bdc3942a2b727534488b574c9ae2c959838e4e251f3540ea",
+      "bytes": 1717824
+    },
+    "napi-go": {
+      "sha256": "fc0e2e495ab2399031e3f07860b828acb0f172e784cf2b4cc16a838a7967da8e",
+      "bytes": 2755392
+    },
+    "napi-rs": {
+      "sha256": "e6da711bc8711782fee93884a1258921937901568bbda0de5778858610a5f427",
+      "bytes": 1182144
+    }
+  }
+}
