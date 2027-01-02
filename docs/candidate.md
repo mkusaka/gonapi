@@ -201,10 +201,152 @@ The diagnostic binary uses the system C compiler, not the pinned managed
 Zig release binary. These are measured performance observations for the
 candidate source, not a universal ranking or qualification of the archived
 binary. Microbenchmarks, allocation sampling, A/B optimizations and
-memory/lifecycle diagnostics are documented; a CPU sampling profile of
-gonapi and profile-guided CPU optimization have not been established.
+memory/lifecycle diagnostics are documented; the separate CPU sampling follow-up below does not yet establish a profile-guided
+production optimization.
 
 See the [preserved data, detailed tables and independent reader](../benchmarks/results/2027-01-02-performance/README.md).
+
+### Hosted duration preflight (failed, no duration credit)
+
+The [dedicated preflight run 53272302290](https://github.com/mkusaka/gonapi/actions/runs/53272302290)
+used the exact standalone candidate and Node 24.24.0, Linux x64, glibc
+2.39, GOMAXPROCS=2, the original full workload, and an unchanged 256 MiB
+RSS-growth bound. It planned 20,400 seconds, not a qualification attempt.
+The [original diagnostic artifact](https://github.com/mkusaka/gonapi/actions/runs/53272302290/artifacts/18457849563)
+ZIP SHA-256 is
+`1e7364bbef004017bbd7c801dd1c6dd04465adc79a513ff2e633b18cf9526501`.
+All six members passed CRC validation, all candidate identity pins matched
+the transferred archive and the original inputs matched again at exit.
+
+The attempt started at 2027-01-02 08:38:51.897 UTC and ended at
+10:00:25.842 UTC. The original JSONL SHA-256 is
+`a682a09438c9013dc42ac927bf47d9e285373f61b28b1636ba7d6e4f9cde89bb`.
+It contains one warmup and 2,723 strictly consecutive, complete round
+records, with all elapsed times, work counts and RSS deltas checked.
+
+| Last completed round | Value |
+| --- | ---: |
+| Elapsed seconds | 4,893.846 |
+| Synchronous results | 2,723,000,000 |
+| Promise results | 272,300,000 |
+| Worker terminations | 272,300 |
+| Peak sampled RSS growth | 256.015625 MiB |
+| Child exit after supervisor stop | -9 |
+
+The first sample above the budget was the final one (round 2723;
+round 2722 was 255.1328125 MiB). The supervisor recorded the explicit
+RSS-budget failure and stopped the child, rather than reporting a timeout
+or assuming an external OOM kill. The transcript has no normal final result.
+Its verdict is `diagnostic-failed`, qualification `not-run`; no portion
+may be added to a later attempt.
+
+The RSS trend includes two large heap-total increases (round 490 to 491,
++32 MiB reported heap capacity and +25.73 MiB RSS; round 2138 to 2139,
++64 MiB and +25.79 MiB respectively). In three near-constant heap-total
+segments (rounds 101–400, 601–2050 and 2201–2723), RSS slopes were
+460.40, 445.57 and 450.43 bytes per Worker, close to the separate
+[bare-Node reservation observation](../benchmarks/results/2027-01-02-rss/reservations.md).
+At the end, main-isolate heap total had grown 126.5 MiB but heap used
+only about 0.51 MiB; the reported external allocation grew 0.063 MiB.
+Heap total is not a measure of the resident bytes of those mappings.
+These are separate diagnostic observations, not a proof of Node/V8
+attribution, not a comparison across identical hosts and not evidence
+that the class-transfer fix increased retention. The 24-hour gate remains
+open at the original limit.
+
+### Same-runner Node-version contrast (incomplete control)
+
+[Run 53283179957](https://github.com/mkusaka/gonapi/actions/runs/53283179957)
+ran the exact same pinned native binary, package, source and full stress
+workload in two sequential, independent processes on one Linux x64 runner
+(glibc 2.39, GOMAXPROCS=2). Each arm kept the 256 MiB RSS guard, a maximum
+of 7,200 seconds and a target of 2,723 complete rounds. The
+[artifact](https://github.com/mkusaka/gonapi/actions/runs/53283179957/artifacts/18462132834)
+ZIP SHA-256 `1fb21437f6be5042530adabda7491a21d1f5a747997cd809e479748be61d3020`
+was independently checked, as were the original JSONL, process-memory
+receipts, same-boot and non-overlap checks, and both arms' start/end pins.
+
+| Runtime | Complete rounds / Workers | Elapsed seconds | Peak RSS growth | Result |
+| --- | ---: | ---: | ---: | --- |
+| Node 24.24.0 | 444 / 44,400 | 567.083 | 114.602 MiB | Next round timed out in async phase |
+| Node 26.15.1 | 2,723 / 272,300 | 1,944.620 | 85.242 MiB | Controlled stop at target |
+
+The Node 24 transcript is complete through round 444. Its 21-byte stderr
+digest matches the original `round timeout: async\n` watchdog label.
+The 120-second watchdog covers the entire next round, not exclusively
+the async stage. Its stop is an unexpected/interrupted diagnostic result,
+not an RSS failure. The comparison job correctly failed rather than
+accept an incomplete control. Node 26 recorded zero stderr and a
+deliberate target stop, with 83.25 MiB final growth. It did not run for
+24 hours and is not the qualification runtime.
+
+The original common prefix at 44,400 Workers shows final RSS growth of
+113.777 MiB (24) vs 81.918 MiB (26), peak 114.602 vs 83.707 MiB.
+In rounds 101–332 (excluding the large heap-capacity step), the RSS
+slopes were 454.51 and 78.31 bytes/Worker respectively. On Node 26 alone
+the later 501–1000, 1001–1500, 1501–2000 and 2201–2723 intervals measured
+9.64, 1.00, 2.46 and 2.13 bytes/Worker. These observations support a
+large Node-version-specific component of the retention; the fixed
+execution order, incomplete control and unobserved in-process memory
+owners limit causal attribution. The async stall is a separate unresolved
+failure. This diagnostic neither changes nor closes the Node 24.24.0
+24-hour gate.
+
+### Upstream example port (independent consumer check)
+
+The [readFileAsync experiment](https://github.com/mkusaka/gonapi/actions/runs/53280644825/job/165002344514)
+passed on Node 24.24.0, Linux x64, Go 1.27.5 and Rust 1.101.0. The
+[diagnostic branch](https://github.com/mkusaka/gonapi/commit/5062d020aa39327ab38097355ef42e768f5ceb7d756d4ca568d176230e48bda2)
+adds only the workflow to the candidate. It extracted and checked five
+upstream source/fixture/license blobs at napi-rs
+[`ec8c3c76`](https://github.com/napi-rs/napi-rs/commit/ec8c3c76b1c627fb13798eb76e0fe1b7acfbe598),
+compiled the unmodified
+[`read_file_async`](https://github.com/napi-rs/napi-rs/blob/ec8c3c76b1c627fb13798eb76e0fe1b7acfbe598/examples/napi/src/async.rs#L7-L25)
+function against that revision's source crates and implemented the Go
+analogue with `context.Context` and `os.ReadFile`. Both actual native
+addons were packed and installed into a disposable offline npm consumer.
+
+The unmodified upstream
+[test body](https://github.com/napi-rs/napi-rs/blob/ec8c3c76b1c627fb13798eb76e0fe1b7acfbe598/examples/napi/__tests__/values.spec.ts#L2593-L2605)
+passed its three assertions for each implementation through a deliberately
+small AVA-assertion adapter. Added checks passed Promise and Buffer identity,
+the actual upstream package.json fixture's bytes, cross-implementation
+equality and the expected missing-file error prefix. Strict TypeScript
+6.0.3 with Node types 24.19.5 accepted the `Promise<Buffer>` return and
+rejected a numeric path in both packages; the Rust declaration was the
+upstream generated declaration excerpt and the Go declaration was generated
+by gonapi. The [diagnostic artifact](https://github.com/mkusaka/gonapi/actions/runs/53280644825/artifacts/18459838403)
+contains the source, test body, native binary digests, declarations, resolved
+diagnostic Cargo.lock and MIT license. This is one actual upstream example
+and original test case, not a port of the whole napi-rs example suite, use
+of its full AVA harness or CLI packager, or proof of arbitrary application
+compatibility.
+
+### CPU profiling follow-up
+
+[Run 53280912072](https://github.com/mkusaka/gonapi/actions/runs/53280912072/job/165003188723)
+completed on the corrected source. On the same runner, the original
+gonapi/napi-go/napi-rs system-compiler builds took median 44.958/28.778/21.949
+microseconds per 1 MiB in-place XOR and 83.5/103.9/41.5 ns per no-op
+(five process repetitions, nine timed batches apiece). The separate
+symbol-retaining diagnostic Go builds reversed the XOR ranking
+(28.493/45.594 microseconds), a build-dependent effect, not a production
+optimization. The same arithmetic function dominated inside-Go timing,
+and the separation persisted across four tested Buffer offsets and
+33-transform calls. A fixed bridge cost or input alignment alone does
+not explain the observations; the causal build/layout difference
+remains undetermined.
+
+Go CPU profiles of the test-only builds resolved the XOR arithmetic leaf
+in 200/218 and 343/369 samples; no-op samples include Go/cgo transitions
+and substantial unresolved leaves. Separate V8 inspector profiles of the
+three unmodified system builds produced nonzero JS-isolate-visible
+samples. They do not provide a complete native/Go/JS cost partition.
+User-only process-scoped perf was unavailable or not permitted; no native
+perf samples or exact managed-Zig binary profile are claimed.
+[Sanitized sample counts, timings and independent reader](../benchmarks/results/2027-01-02-cpu-profile/README.md)
+document the diagnostic and its limits. No performance improvement was
+applied to the production code.
 
 ## Previous engineering candidate (5ae6b05b)
 

@@ -1,0 +1,4 @@
+{"label":"gonapi-probe","mode":"go-profile","data":{"workload":"noop","count":20000000,"elapsedNs":1734178972,"processUserCpuUs":1735320,"processSystemCpuUs":9711,"alignment":16,"v8":null}}
+{"label":"gonapi-probe","mode":"go-profile","data":{"workload":"xor","count":80000,"elapsedNs":2240154677,"processUserCpuUs":2247808,"processSystemCpuUs":4869,"alignment":32,"v8":null}}
+{"label":"napi-go-probe","mode":"go-profile","data":{"workload":"noop","count":20000000,"elapsedNs":2068056326,"processUserCpuUs":2073861,"processSystemCpuUs":3663,"alignment":16,"v8":null}}
+{"label":"napi-go-probe","mode":"go-profile","data":{"workload":"xor","count":80000,"elapsedNs":3655692417,"processUserCpuUs":3658151,"processSystemCpuUs":19236,"alignment":48,"v8":null}}
