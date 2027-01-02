@@ -1,0 +1,15 @@
+package main
+
+import (
+	"github.com/mkusaka/gonapi/examples/basic"
+	"github.com/napi-bindings/napi-go/napi"
+)
+
+func init() {
+	napi.Export("profileStart", napi.Proc0(basic.ProfileStart))
+	napi.Export("profileStop", napi.Proc0(basic.ProfileStop))
+	napi.Export("probeBorrowNoop", napi.Proc1(func(input []byte) { basic.ProbeBorrowNoop(input) }))
+	napi.Export("probeXorTimed", napi.Func1(func(input []byte) float64 { return basic.ProbeXorTimed(input) }))
+	napi.Export("probeXorRepeat", napi.Proc1(func(input []byte) { basic.ProbeXorRepeat(input) }))
+	napi.Export("probeAlignment", napi.Func1(func(input []byte) int32 { return basic.ProbeAlignment(input) }))
+}

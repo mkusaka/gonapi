@@ -1,0 +1,79 @@
+package basic
+
+// Test-only file copied into the candidate fixture on the isolated CI runner.
+// Nothing here can enter a normal build or release.
+import (
+	"os"
+	"os/signal"
+	"runtime/pprof"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/mkusaka/gonapi/napi"
+)
+
+var profileProbeFile *os.File
+var profileProbeSignals chan os.Signal
+
+//napi:export
+func ProfileStart() {
+	if profileProbeFile != nil {
+		panic("duplicate profile")
+	}
+	f, err := os.OpenFile("cpu.pprof", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		panic("profile open failed")
+	}
+	// Go's pprof documents this as necessary with a non-Go host and
+	// c-shared. Run only in a process without any Node/native profiler.
+	profileProbeSignals = make(chan os.Signal, 1)
+	signal.Notify(profileProbeSignals, syscall.SIGPROF)
+	if err := pprof.StartCPUProfile(f); err != nil {
+		signal.Stop(profileProbeSignals)
+		f.Close()
+		panic("profile start failed")
+	}
+	profileProbeFile = f
+}
+
+//napi:export
+func ProfileStop() {
+	if profileProbeFile == nil {
+		panic("profile missing")
+	}
+	pprof.StopCPUProfile()
+	signal.Stop(profileProbeSignals)
+	profileProbeSignals = nil
+	if err := profileProbeFile.Close(); err != nil {
+		panic("profile close failed")
+	}
+	profileProbeFile = nil
+}
+
+//napi:export
+func ProbeBorrowNoop(input napi.BufferView) {}
+
+//napi:export
+func ProbeXorTimed(input napi.BufferView) float64 {
+	start := time.Now()
+	xor(input)
+	return float64(time.Since(start).Nanoseconds())
+}
+
+//napi:export
+func ProbeXorRepeat(input napi.BufferView) {
+	for range 33 {
+		xor(input)
+	}
+}
+
+//napi:export
+func ProbeAlignment(input napi.BufferView) int32 {
+	if len(input) == 0 {
+		return -1
+	}
+	// Derive only a cache-line offset, retain no pointer and never serialize
+	// a memory address. This is not a production API.
+	return int32(uintptr(unsafe.Pointer(&input[0])) % 64)
+}
