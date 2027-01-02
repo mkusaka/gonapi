@@ -1,0 +1,138 @@
+name: Bounded Node24 async timeout observation
+on:
+  push:
+    branches: ['verify/async-timeout-observer-825d9444']
+    paths: ['.github/workflows/verify-async-timeout-observation.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CANDIDATE: 825d94444b3680fc002dc37257a76dc842f07148c97e69f396d0cde7174be9a4
+      ARCHIVE_SHA256: 5f3374d665e1b8df16c9792720389a7a0a879cdbe3e411af6d90bbd0e7445469
+      BINARY_SHA256: cecc89a93b2eef5fbd9669441a650f0723e342656021350c64fca1f1ee681062
+      STRESS_SHA256: 6a81186d11875b78fe08f15635e0d43efabceeafe11c36a3926293568b65d71e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: diagnostic-tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 825d94444b3680fc002dc37257a76dc842f07148c97e69f396d0cde7174be9a4
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: eb9e5ae0f668837e8e994316eff9749d66dd94fbf46bc031104b0449641be568
+          path: prior-verification-tools
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Check diagnostic-only tools using fake subprocesses and mock addon
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$GITHUB_WORKSPACE/diagnostic-tools/verification/async-timeout-observer"
+          test "$(git -C "$GITHUB_WORKSPACE/candidate" rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git -C "$GITHUB_WORKSPACE/prior-verification-tools" rev-parse HEAD)" = "eb9e5ae0f668837e8e994316eff9749d66dd94fbf46bc031104b0449641be568"
+          node --test "$tools/async-observe.test.cjs"
+          python3 -B "$tools/test_collect_observed.py"
+          python3 -B "$tools/test_mock_entrypoint.py" "$GITHUB_WORKSPACE/candidate/verification/stress.cjs"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: 18433942126
+          run-id: 53220159602
+          github-token: ${{ github.token }}
+          repository: mkusaka/gonapi
+          path: ${{ runner.temp }}/async-observe-archive
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Validate exact archive and stage separate read-only dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/async-observe-evidence"
+          stage="$RUNNER_TEMP/async-observed"
+          mkdir -m 700 "$evidence" "$stage"
+          mapfile -d '' files < <(find "$RUNNER_TEMP/async-observe-archive" -type f -print0)
+          test "${#files[@]}" = 1
+          archive="${files[0]}"
+          echo "$ARCHIVE_SHA256  $archive" | sha256sum -c -
+          candidate="$GITHUB_WORKSPACE/candidate"
+          prior="$GITHUB_WORKSPACE/prior-verification-tools/verification"
+          tools="$GITHUB_WORKSPACE/diagnostic-tools/verification/async-timeout-observer"
+          python3 -B "$prior/check_rebuild_archive.py" "$archive" --sha256 "$ARCHIVE_SHA256" --source-repo "$candidate" --revision "$CANDIDATE" > "$RUNNER_TEMP/async-archive-check.json"
+          python3 -B - "$archive" "$prior/candidates/825d9444-linux-x64.json" "$RUNNER_TEMP/async-archive-check.json" "$stage" "$evidence" <<'PY'
+          import hashlib,json,sys,zipfile,os
+          from pathlib import Path
+          archive,pins,transfer,stage,evidence=map(Path,sys.argv[1:])
+          result=json.loads(transfer.read_bytes())
+          expected=json.loads(pins.read_bytes())
+          assert result["candidatePins"]==expected
+          assert result["qualification"]=="not-run"
+          assert expected["revision"]==os.environ["CANDIDATE"]
+          assert expected["binarySha256"]==os.environ["BINARY_SHA256"]
+          with zipfile.ZipFile(archive) as z:
+              dist=stage/"dist"
+              dist.mkdir(exist_ok=False)
+              manifest=z.read("dist-sha256.txt").decode().splitlines()
+              assert len(manifest)==11
+              for entry in manifest:
+                  digest,name=entry.split("  ",1)
+                  path=Path(name)
+                  assert len(path.parts)==2 and path.parts[0]=="dist"
+                  data=z.read(name)
+                  assert hashlib.sha256(data).hexdigest()==digest
+                  file=dist/path.name
+                  assert not file.exists()
+                  file.write_bytes(data)
+                  file.chmod(0o400)
+              assert hashlib.sha256((dist/"addon.node").read_bytes()).hexdigest()==expected["binarySha256"]
+              (evidence/"dist-sha256.txt").write_text("\n".join(manifest)+"\n")
+          # Do not publish path-bearing checker metadata.
+          (evidence/"inputs.json").write_text(json.dumps({"candidatePins":expected,"archiveSha256":os.environ["ARCHIVE_SHA256"],"qualification":"not-run"},sort_keys=True)+"\n")
+          PY
+          python3 -B "$tools/make_observed_stress.py" "$candidate/verification/stress.cjs" "$stage/verification"
+          test "$(sha256sum "$candidate/verification/stress.cjs" | cut -d ' ' -f1)" = "$STRESS_SHA256"
+          (cd "$stage"; sha256sum -c "$evidence/dist-sha256.txt"; sha256sum verification/stress-observed.cjs verification/async-observe.cjs > "$evidence/diagnostic-source-sha256.txt")
+          test "$(node --version)" = "v24.24.0"
+          node -p 'JSON.stringify({node:process.version,v8:process.versions.v8,napi:process.versions.napi,platform:process.platform,arch:process.arch})' > "$evidence/runtime.json"
+          { node_path="$(command -v node)"; sha256sum "$node_path" | cut -d ' ' -f1; } > "$evidence/node-executable-sha256.txt"
+          test "$(cat "$evidence/node-executable-sha256.txt")" = "33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f"
+      - name: Exactly one bounded observed reproduction (not qualification)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$GITHUB_WORKSPACE/diagnostic-tools/verification/async-timeout-observer"
+          stage="$RUNNER_TEMP/async-observed"
+          python3 -B "$tools/collect_observed.py" --script "$stage/verification/stress-observed.cjs" --output "$RUNNER_TEMP/async-observe-evidence/run"
+      - name: Recheck immutable inputs after observation
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/async-observed"
+          evidence="$RUNNER_TEMP/async-observe-evidence"
+          test -f "$evidence/dist-sha256.txt"
+          test "$(git -C "$GITHUB_WORKSPACE/candidate" rev-parse HEAD)" = "$CANDIDATE"
+          test "$(sha256sum "$GITHUB_WORKSPACE/candidate/verification/stress.cjs" | cut -d ' ' -f1)" = "$STRESS_SHA256"
+          (cd "$stage"; sha256sum -c "$evidence/dist-sha256.txt"; sha256sum -c "$evidence/diagnostic-source-sha256.txt")
+          test "$(sha256sum "$stage/dist/addon.node" | cut -d ' ' -f1)" = "$BINARY_SHA256"
+          mapfile -d '' files < <(find "$RUNNER_TEMP/async-observe-archive" -type f -print0)
+          test "${#files[@]}" = 1
+          echo "$ARCHIVE_SHA256  ${files[0]}" | sha256sum -c -
+          test "$(sha256sum "$(command -v node)" | cut -d ' ' -f1)" = "$(cat "$evidence/node-executable-sha256.txt")"
+          test -z "$(git -C "$GITHUB_WORKSPACE/candidate" status --porcelain)"
+          printf '{"inputsMatchAtEnd":true,"qualification":"not-run"}\n' > "$evidence/inputs-after.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: async-timeout-observation-825d9444
+          retention-days: 7
+          path: ${{ runner.temp }}/async-observe-evidence/
